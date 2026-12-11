@@ -1,0 +1,146 @@
+{
+  "chunks": [
+    {
+      "bodyHex": "68656c6c6f206368756e6b656420776f726c642c207468697320626f64792069732073706c697420696e207365766572616c20706965636573",
+      "envelopes": [
+        "{\"$rt\":1,\"id\":\"fixture0001\",\"seq\":0,\"total\":2,\"len\":57,\"data\":\"aGVsbG8gY2h1bmtlZCB3b3JsZCwgdGhpcyBib2R5IGlzIHNwbGl0IGluIHNldmVy\"}",
+        "{\"$rt\":1,\"id\":\"fixture0001\",\"seq\":1,\"total\":2,\"len\":57,\"data\":\"YWwgcGllY2Vz\"}"
+      ],
+      "name": "multi"
+    }
+  ],
+  "frames": [
+    {
+      "name": "hello_caps",
+      "hex": "010001ac02726573697a652c746d7578",
+      "json": {
+        "v": 1,
+        "type": "hello",
+        "seq": 0,
+        "version": 1,
+        "lastSeq": 300,
+        "caps": [
+          "resize",
+          "tmux"
+        ]
+      }
+    },
+    {
+      "name": "hello_min",
+      "hex": "01000100",
+      "json": {
+        "v": 1,
+        "type": "hello",
+        "seq": 0,
+        "version": 1
+      }
+    },
+    {
+      "name": "data_text",
+      "hex": "02016c73202d6c610d",
+      "json": {
+        "v": 1,
+        "type": "data",
+        "seq": 1,
+        "data": "bHMgLWxhDQ=="
+      }
+    },
+    {
+      "name": "data_big_seq",
+      "hex": "0280808080802000ff0a",
+      "json": {
+        "v": 1,
+        "type": "data",
+        "seq": 1099511627776,
+        "data": "AP8K"
+      }
+    },
+    {
+      "name": "resize",
+      "hex": "03002878",
+      "json": {
+        "v": 1,
+        "type": "resize",
+        "seq": 0,
+        "rows": 40,
+        "cols": 120
+      }
+    },
+    {
+      "name": "signal",
+      "hex": "0400494e54",
+      "json": {
+        "v": 1,
+        "type": "signal",
+        "seq": 0,
+        "signal": "INT"
+      }
+    },
+    {
+      "name": "ack",
+      "hex": "05b960",
+      "json": {
+        "v": 1,
+        "type": "ack",
+        "seq": 12345
+      }
+    },
+    {
+      "name": "close_reason",
+      "hex": "0600627965",
+      "json": {
+        "v": 1,
+        "type": "close",
+        "seq": 0,
+        "reason": "bye"
+      }
+    },
+    {
+      "name": "close_empty",
+      "hex": "0600",
+      "json": {
+        "v": 1,
+        "type": "close",
+        "seq": 0
+      }
+    }
+  ],
+  "topics": {
+    "invalid": [
+      {
+        "channel": "s1/out",
+        "group": "mac 1",
+        "scope": "remote"
+      },
+      {
+        "channel": "a/b/c/d/e/f/g",
+        "group": "mac1",
+        "scope": "remote"
+      },
+      {
+        "channel": "+",
+        "group": "mac1",
+        "scope": "remote"
+      },
+      {
+        "channel": "out",
+        "group": "mac1",
+        "scope": ""
+      }
+    ],
+    "valid": [
+      {
+        "channel": "s1/out",
+        "group": "mac1",
+        "scope": "remote",
+        "topic": "remote/mac1/s1/out"
+      },
+      {
+        "channel": "a/b/c/d/e/f",
+        "group": "mac1",
+        "scope": "remote",
+        "topic": "remote/mac1/a/b/c/d/e/f"
+      }
+    ]
+  }
+}

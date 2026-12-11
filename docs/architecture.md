@@ -31,11 +31,11 @@ Here `scope` is `remote`, `group` is `<deviceId>`, and the channel is `<sessionI
 
 ## Payload encoding
 
-AWS IoT Core accepts binary MQTT payloads, but the realtime-core envelope is JSON and the browser-style transports use text. Decision: frames are binary (a one byte type, varint seq, then body) after encryption, and the JSON form with base64 is kept only as a debug codec. Base64 costs about 33 percent more bytes and is not used on the wire by default.
+AWS IoT Core accepts binary MQTT payloads, but the realtime-core envelope is JSON and the browser-style transports use text. Decision: frames are binary (a one byte type, varint seq, then body) after encryption, and the JSON form with base64 is kept only as a debug codec. Frame layout: `[type byte][uvarint seq][body]`, types 1 hello, 2 data, 3 resize, 4 signal, 5 ack, 6 close. The protocol version is in the `hello` body. `pkg/proto` implements both codecs and `testdata/protocol.json` holds vectors that the Go and Swift tests both check. Base64 costs about 33 percent more bytes and is not used on the wire by default.
 
 ## Chunking
 
-IoT Core limits a message to 128 KB. Larger payloads (large pastes, screen dumps on resume) use the chunk envelope from realtime-core: `{"$rt":1,"id","seq","total","len","data"}`. `pkg/chunk` splits and reassembles with bounds on concurrent ids, total size, and age so a peer cannot exhaust memory.
+IoT Core limits a message to 128 KB. Larger payloads (large pastes, screen dumps on resume) use the chunk envelope from realtime-core: `{"$rt":1,"id","seq","total","len","data"}`. In this implementation `data` holds the base64 of a body slice and `len` is the body byte length, so binary frames can be chunked. Envelopes start with `{"$rt":`, which no binary frame does. `pkg/chunk` splits and reassembles with bounds on concurrent ids, total size, and age so a peer cannot exhaust memory.
 
 ## Sequence numbers, ack, replay
 

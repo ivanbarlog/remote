@@ -10,7 +10,7 @@ Accepted
 
 ## Decision
 
-The first protocol carries raw PTY bytes in `data` frames, plus `resize`, `signal`, `hello`, `ack`, and `close` control frames (see docs/architecture.md). The frame header has a version byte and a type byte so new types can be added. A future `acp` type can carry structured messages without breaking old peers, which ignore unknown types.
+The first protocol carries raw PTY bytes in `data` frames, plus `resize`, `signal`, `hello`, `ack`, and `close` control frames (see docs/architecture.md). The frame header is a type byte followed by a varint seq. The protocol version is carried in the `hello` body, and new types can be added without a version bump. A future `acp` type can carry structured messages without breaking old peers, which ignore unknown types.
 
 ## Consequences
 
