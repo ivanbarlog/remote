@@ -1,1 +1,17 @@
-{"task_id":"task-plan-scaffold-remote-terminal","task_description":"Plan and scaffold 'remote': a Mac agent (Go) that streams a PTY over AWS IoT Core MQTT to an iPhone app (Swift), with docs/ADRs, README, and compiling scaffold on a feature branch.","status":"pending","feature_order":["FEAT-001","FEAT-002"],"blocked_reason":null}
+{
+ "task_id": "task-plan-scaffold-remote-terminal",
+ "task_description": "Plan and scaffold 'remote': a Mac agent (Go) that streams a PTY over AWS IoT Core MQTT to an iPhone app (Swift), with docs/ADRs, README, and compiling scaffold on a feature branch.",
+ "status": "completed",
+ "feature_order": [
+  "FEAT-001",
+  "FEAT-002"
+ ],
+ "blocked_reason": null,
+ "verification": {
+  "build": "pass",
+  "tests": "pass",
+  "test_quality": "pass",
+  "docker_build": "skipped",
+  "summary": "make build/test, swift test, bun test pass; semantic review loop not run"
+ }
+}
