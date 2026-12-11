@@ -1,19 +1,11 @@
-.PHONY: build test lint fmt swift-build swift-test infra-build infra-test
+.PHONY: build test swift-build swift-test infra-build infra-test
 
 HAVE_SWIFT := $(shell command -v swift 2>/dev/null)
 HAVE_BUN := $(shell command -v bun 2>/dev/null)
 
 build: swift-build infra-build
-	go build -o bin/remote-agent ./cmd/remote-agent
 
 test: swift-test infra-test
-	go test ./...
-
-lint:
-	go vet ./...
-
-fmt:
-	gofmt -w .
 
 swift-build:
 ifdef HAVE_SWIFT

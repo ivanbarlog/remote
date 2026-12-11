@@ -6,21 +6,11 @@ on:
   pull_request:
 
 jobs:
-  go:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - run: go vet ./...
-      - run: go build ./...
-      - run: go test -race ./...
-
   swift:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - run: swift build --package-path swift
       - run: swift test --package-path swift
 
   infra:

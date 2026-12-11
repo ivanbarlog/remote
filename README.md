@@ -2,18 +2,18 @@
 
 Drive a terminal session running `kiro-cli` on your Mac from your iPhone, over AWS IoT Core MQTT, with end-to-end encryption.
 
-A Go agent on the Mac owns a PTY inside tmux and streams its bytes over MQTT. A Swift iOS app renders the stream with SwiftTerm and sends keystrokes back. AWS IoT Core is only a relay: it never sees plaintext.
+A Swift agent on the Mac owns a PTY inside tmux and streams its bytes over MQTT. A Swift iOS app renders the stream with SwiftTerm and sends keystrokes back. Both use the same Swift package, `RemoteCore`. AWS IoT Core is only a relay: it never sees plaintext.
 
 ## Architecture
 
 ```
- iPhone (Swift app)                AWS                       Mac (Go agent)
+ iPhone (Swift app)                AWS                     Mac (Swift agent)
 +------------------+        +----------------+        +------------------------+
 | SwiftTerm view   |        |  IoT Core      |        | remote-agent           |
-| RemoteProtocol   | <----> |  MQTT broker   | <----> |  session (seq/ack)     |
-| Noise/E2E crypto |  MQTT  |  custom        |  MQTT  |  chunk, proto, topic   |
-| MQTT client      |  / WSS |  authorizer    |  / WSS |  transport (MQTT)      |
-+------------------+        +----------------+        |  internal/pty          |
+| RemoteCore       | <----> |  MQTT broker   | <----> | RemoteCore             |
+|  (shared package)|  MQTT  |  custom        |  MQTT  |  session, chunk, proto |
+| MQTT client      |  / WSS |  authorizer    |  / WSS |  topic, crypto         |
++------------------+        +----------------+        | AgentKit: PTY          |
                                                       |    tmux -> kiro-cli    |
                                                       +------------------------+
 ```
@@ -24,41 +24,39 @@ Per-session topics: `remote/<deviceId>/<sessionId>/{out,in,ctl}`. Details in [do
 
 | Path | Purpose |
 | --- | --- |
-| `cmd/remote-agent` | Mac CLI entry point |
-| `pkg/topic` | Topic scheme and id validation |
-| `pkg/chunk` | Chunk envelope and bounded reassembly |
-| `pkg/proto` | Message types and framing |
-| `pkg/transport` | Transport interface and MQTT implementation |
-| `pkg/session` | seq/ack, replay buffer, reconnect state machine |
-| `internal/pty` | PTY and tmux handling (build-tagged per OS) |
-| `swift/` | Swift package `RemoteProtocol` and iOS app notes |
+| `swift/Sources/RemoteCore` | Shared package: topics, framing, chunking, `Transport` interface and fake broker, reconnect state machine (crypto and MQTT arrive in M3 and M4) |
+| `swift/Sources/AgentKit` | Mac agent internals: PTY, loopback mode |
+| `swift/Sources/CPty` | C shim for `forkpty` and window size |
+| `swift/Sources/remote-agent` | Mac CLI entry point |
+| `swift/ios` | iOS app notes (the app is added in M5 on top of `RemoteCore`) |
+| `testdata/protocol.json` | Protocol spec (frames, chunks, topics) checked by the Swift tests, usable to verify other implementations |
 | `infra/` | CDK stack and pairing authorizer (TypeScript, Bun) |
 | `docs/` | Architecture, security, milestones, ADRs |
 
 ## Quickstart
 
 ```
-make build   # go build, swift build, infra typecheck
-make test    # go test ./..., swift test, bun test
+make build   # swift build, infra typecheck
+make test    # swift test, bun test
 ```
 
-Requires Go 1.25, Swift, and Bun. Swift and infra targets are optional if the toolchain is missing.
+Requires Swift 5.9 or later (the agent targets macOS, the package also builds on Linux) and Bun. Swift and infra targets are optional if the toolchain is missing.
 
 ## Security model (summary)
 
 - The agent and phone pair once by scanning a QR code shown by the agent. The QR carries a device id, a pairing secret, and the agent's public key.
-- Payloads are encrypted end to end (Noise, see [ADR-004](docs/adr-004-e2e-encryption-and-pairing.md)). IoT Core sees only ciphertext and topic names.
+- Payloads are encrypted end to end (Noise handshake on CryptoKit, see [ADR-004](docs/adr-004-e2e-encryption-and-pairing.md)). IoT Core sees only ciphertext and topic names.
 - A custom authorizer issues per-device policies scoped to that device's topics and client ids.
 - Full threat model: [docs/security.md](docs/security.md).
 
 ## Milestones
 
-M0 scaffold, M1 protocol and chunking, M2 PTY loopback, M3 IoT transport and CDK, M4 pairing and E2E, M5 iOS app, M6 hardening. See [docs/milestones.md](docs/milestones.md).
+M0 scaffold, M0.5 Swift MQTT spike, M1 protocol and chunking, M2 PTY loopback, M3 IoT transport and CDK, M4 pairing and E2E, M5 iOS app, M6 hardening. See [docs/milestones.md](docs/milestones.md).
 
 ## Decisions
 
 - [ADR-001 IoT Core transport](docs/adr-001-iot-core-transport.md)
-- [ADR-002 Go Mac agent](docs/adr-002-go-mac-agent.md)
+- [ADR-002 Swift Mac agent](docs/adr-002-swift-mac-agent.md)
 - [ADR-003 Terminal protocol](docs/adr-003-terminal-protocol.md)
 - [ADR-004 E2E encryption and pairing](docs/adr-004-e2e-encryption-and-pairing.md)
 - [ADR-005 iOS terminal renderer](docs/adr-005-ios-terminal-renderer.md)
@@ -69,7 +67,7 @@ M0 scaffold, M1 protocol and chunking, M2 PTY loopback, M3 IoT transport and CDK
 - Multi-user sharing of one session.
 - Android or web clients (the protocol allows them later).
 - Replacing a full SSH workflow or file transfer.
-- Running the agent on Linux or Windows in the first release.
+- Running the agent on Linux or Windows in the first release (a Go agent would suit Linux, see ADR-002).
 
 ## Alternatives considered
 
