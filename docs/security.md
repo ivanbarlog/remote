@@ -22,7 +22,7 @@ The BeeSolve realtime packages are built for public, low-sensitivity broadcast. 
 | `iot:Connect` allowed on `*` | Any client id may connect, no per-device identity |
 | Payloads are plaintext at IoT | AWS and anyone with broker access can read the session |
 | Policy revocation floor of about 300 s | A revoked device keeps access for minutes |
-| Native (non-WebSocket) auth path differs | Agent connections need their own auth path |
+| Auth relies on a browser cookie via CloudFront and ignores MQTT username and password | Native clients connect directly to IoT Core, so the authorizer reads the MQTT username and password (ADR-001) |
 
 ## Mitigations
 

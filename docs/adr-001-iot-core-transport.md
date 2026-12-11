@@ -10,7 +10,17 @@ The Mac sits behind NAT and the phone roams between networks. We need a relay bo
 
 ## Decision
 
-Use AWS IoT Core MQTT (over TLS on port 8883 for the agent, WebSocket with a custom authorizer for the phone). Port the topic scheme `<scope>/<group>/<channel>`, chunk envelope, and reconnect state machine from BeeSolve. Per-session topics live under `remote/<deviceId>/<sessionId>/`.
+Use AWS IoT Core MQTT. Clients connect directly to the IoT endpoint. There is no CloudFront distribution. BeeSolve puts CloudFront in front only because a browser can send its HttpOnly cookie solely to the app's origin. Native Swift clients have no such limit. Port the topic scheme `<scope>/<group>/<channel>`, chunk envelope, and reconnect state machine from BeeSolve. Per-session topics live under `remote/<deviceId>/<sessionId>/`.
+
+Authentication options considered:
+
+- **(a) Custom authorizer, direct (default).** MQTT over TLS on port 443 with ALPN `mqtt`, or WebSocket with custom headers. The client sends a token as the MQTT username and password (or a header or query parameter). The authorizer Lambda verifies it and returns a policy scoped to one device. Unlike the BeeSolve contract, the authorizer request must expose the MQTT username and password. The scaffold authorizer (`infra/src/authorizer.ts`) accepts them.
+- **(b) Per-device X.509 certificate.** Mutual TLS, no Lambda. Needs certificate provisioning and rotation per device.
+- **(c) Cognito or SigV4 WebSocket.** Needs AWS credentials on the device.
+
+Option (a) is the default because it is closest to the existing design and needs no per-device certificate lifecycle. Milestone M0.5 verifies that a Swift MQTT library supports ALPN on 443 or custom WebSocket headers. If neither works, option (b) is the fallback for the agent.
+
+CloudFront may be added later, only if a browser client is built.
 
 ## Consequences
 
@@ -20,6 +30,8 @@ Use AWS IoT Core MQTT (over TLS on port 8883 for the agent, WebSocket with a cus
 - Topic limits (256 bytes, 8 levels, 50 subscriptions) shape the design.
 - AWS sees metadata, so payloads must be encrypted end to end (ADR-004).
 - Latency is a broker round trip, acceptable for a terminal.
+- Without CloudFront there is one hop less, no 60 s idle timeout from the CDN, and less CDK.
+- The authorizer must handle credentials sent as MQTT username and password.
 
 ## Alternatives
 

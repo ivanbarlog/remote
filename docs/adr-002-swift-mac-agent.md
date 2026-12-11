@@ -23,7 +23,7 @@ Write the agent in Swift and share one Swift package, `RemoteCore` (in `swift/`)
 
 - One implementation of protocol, chunking, session and crypto. A fix lands on both ends at once.
 - The agent builds and tests with `swift test`. CI runs on macOS. The package also builds on Linux for development, with the PTY shim linking `libutil`.
-- MQTT library maturity is the main risk. Candidates are `mqtt-nio` and `CocoaMQTT`. The WebSocket handshake must carry a custom header, cookie, or Authorization value for the custom authorizer behind CloudFront. Milestone M0.5 is a spike that verifies this against real AWS IoT Core before more is built on it.
+- MQTT library maturity is the main risk. Candidates are `mqtt-nio` and `CocoaMQTT`. The client must reach the IoT endpoint directly and pass a credential to the custom authorizer, either as the MQTT username and password over TLS on port 443 with ALPN `mqtt`, or as custom headers on the WebSocket handshake (ADR-001). Milestone M0.5 is a spike that verifies this against real AWS IoT Core before more is built on it.
 - If the spike fails, the fallback is a thin WebSocket MQTT 3.1.1 client written on top of `URLSessionWebSocketTask` or `swift-nio`, behind the same `Transport` protocol.
 - Swift is a heavier toolchain than Go for headless hosts. Linux hosts would favour Go (single static binary, mature MQTT and PTY libraries). That is a non-goal for the first release, see the README.
 - Rewrite cost: the Go packages (`pkg/topic`, `pkg/chunk`, `pkg/proto`, `pkg/transport`, `pkg/session`, `internal/pty`) are replaced by their Swift ports. They were scaffold size, so the cost is small now and grows with every milestone.

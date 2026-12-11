@@ -25,6 +25,16 @@ describe("authorizer", () => {
     expect(result.effect).toBe("allow");
   });
 
+  test("accepts the token as the MQTT password", async () => {
+    const result = await authorize({ headers: {}, query: {}, clientId: "c1", username: "mac1", password: "good" });
+    expect(result.effect).toBe("allow");
+  });
+
+  test("denies a wrong MQTT password", async () => {
+    const result = await authorize({ headers: {}, query: {}, clientId: "c1", password: "nope" });
+    expect(result.effect).toBe("deny");
+  });
+
   test.each([
     ["missing token", { headers: {}, query: {}, clientId: "c1" }],
     ["unknown token", { headers: { "x-remote-token": "nope" }, query: {}, clientId: "c1" }],
