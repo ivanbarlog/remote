@@ -3,3 +3,7 @@ node_modules/
 .build/
 *.node
 .DS_Store
+
+# spike secrets and build output
+infra/spike/.spike-env
+infra/spike/dist/
