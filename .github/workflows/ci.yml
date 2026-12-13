@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   swift:
@@ -24,3 +25,67 @@ jobs:
         working-directory: infra
       - run: bun test
         working-directory: infra
+
+  # M0.5: compiles the Apple-only spike paths (NIOTransportServices, Network.framework,
+  # URLSessionWebSocketTask). Live tests are skipped unless the token secret exists.
+  swift-spike:
+    runs-on: macos-latest
+    env:
+      REMOTE_IOT_SPIKE_TOKEN: ${{ secrets.REMOTE_IOT_SPIKE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build --package-path swift/spikes/MqttSpike
+      - run: swift test --package-path swift/spikes/MqttSpike
+      - name: Run live spike (only when the secret exists, never on fork PRs)
+        if: ${{ env.REMOTE_IOT_SPIKE_TOKEN != '' }}
+        run: swift run --package-path swift/spikes/MqttSpike mqtt-spike
+
+  # Builds and tests the shared package for an iOS Simulator. Not verified on a runner yet,
+  # so failures do not fail the workflow.
+  ios-simulator:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for iOS Simulator
+        working-directory: swift
+        run: |
+          xcodebuild build -scheme RemoteCore-Package \
+            -destination 'generic/platform=iOS Simulator' | tail -n 50
+          exit "${PIPESTATUS[0]}"
+      - name: Test on an iOS Simulator
+        working-directory: swift
+        run: |
+          xcrun simctl list devices available
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
+          xcodebuild test -scheme RemoteCore-Package \
+            -destination "platform=iOS Simulator,id=$UDID" | tail -n 80
+          exit "${PIPESTATUS[0]}"
+
+  # Live AWS IoT check. Runs only on manual dispatch or push to main, and only when the
+  # spike token secret exists. AWS access uses GitHub OIDC when the AWS_ROLE_ARN variable is set.
+  live-iot:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: macos-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      REMOTE_IOT_SPIKE_TOKEN: ${{ secrets.REMOTE_IOT_SPIKE_TOKEN }}
+      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials (OIDC)
+        if: ${{ env.AWS_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - name: Check AWS identity and authorizer
+        if: ${{ env.AWS_ROLE_ARN != '' }}
+        run: |
+          aws sts get-caller-identity
+          aws iot describe-authorizer --authorizer-name remote-spike-authorizer --query 'authorizerDescription.status'
+      - name: Run live spike
+        if: ${{ env.REMOTE_IOT_SPIKE_TOKEN != '' }}
+        run: swift run --package-path swift/spikes/MqttSpike mqtt-spike

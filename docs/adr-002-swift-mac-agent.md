@@ -23,8 +23,8 @@ Write the agent in Swift and share one Swift package, `RemoteCore` (in `swift/`)
 
 - One implementation of protocol, chunking, session and crypto. A fix lands on both ends at once.
 - The agent builds and tests with `swift test`. CI runs on macOS. The package also builds on Linux for development, with the PTY shim linking `libutil`.
-- MQTT library maturity is the main risk. Candidates are `mqtt-nio` and `CocoaMQTT`. The client must reach the IoT endpoint directly and pass a credential to the custom authorizer, either as the MQTT username and password over TLS on port 443 with ALPN `mqtt`, or as custom headers on the WebSocket handshake (ADR-001). Milestone M0.5 is a spike that verifies this against real AWS IoT Core before more is built on it.
-- If the spike fails, the fallback is a thin WebSocket MQTT 3.1.1 client written on top of `URLSessionWebSocketTask` or `swift-nio`, behind the same `Transport` protocol.
+- MQTT library: the M0.5 spike chose `mqtt-nio` (2.13.0) for both the agent and iOS. It connected live to IoT Core in eu-central-1 on Linux over TLS on 443 with ALPN `mqtt` and over WebSocket with custom headers, using the custom authorizer. `CocoaMQTT` is rejected because its TCP path cannot set ALPN and it does not build on Linux. The Apple paths (NIOTransportServices, Network.framework) are still to be confirmed by the macOS CI job. See [the spike report](spikes/m0.5-swift-mqtt.md).
+- The WebSocket fallback on `URLSessionWebSocketTask` is dropped, since it fails on Linux. mqtt-nio provides WebSocket itself if one is needed.
 - Swift is a heavier toolchain than Go for headless hosts. Linux hosts would favour Go (single static binary, mature MQTT and PTY libraries). That is a non-goal for the first release, see the README.
 - Rewrite cost: the Go packages (`pkg/topic`, `pkg/chunk`, `pkg/proto`, `pkg/transport`, `pkg/session`, `internal/pty`) are replaced by their Swift ports. They were scaffold size, so the cost is small now and grows with every milestone.
 - Noise libraries are not needed in Swift. ADR-004 builds the handshake from CryptoKit primitives.
