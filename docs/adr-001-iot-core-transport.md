@@ -18,7 +18,7 @@ Authentication options considered:
 - **(b) Per-device X.509 certificate.** Mutual TLS, no Lambda. Needs certificate provisioning and rotation per device.
 - **(c) Cognito or SigV4 WebSocket.** Needs AWS credentials on the device.
 
-Option (a) is the default because it is closest to the existing design and needs no per-device certificate lifecycle. Milestone M0.5 verifies that a Swift MQTT library supports ALPN on 443 or custom WebSocket headers. If neither works, option (b) is the fallback for the agent.
+Option (a) is the default because it is closest to the existing design and needs no per-device certificate lifecycle. Milestone M0.5 verified on Linux only (macOS and iOS paths pending the `live-iot` CI run) that mqtt-nio 2.13.0 reaches IoT Core with this authorizer on port 443, both with ALPN `mqtt` (token as MQTT password) and over WebSocket with custom headers, so option (b) looks unnecessary for the agent, to be confirmed on macOS. Details in [the spike report](spikes/m0.5-swift-mqtt.md). The username must carry `?x-amz-customauthorizer-name=<name>` unless a default authorizer is set, and a refused token surfaces as a closed connection, not a CONNACK code.
 
 CloudFront may be added later, only if a browser client is built.
 
