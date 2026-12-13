@@ -30,18 +30,15 @@ jobs:
   # URLSessionWebSocketTask). Live tests are skipped unless the token secret exists.
   swift-spike:
     runs-on: macos-latest
-    env:
-      REMOTE_IOT_SPIKE_TOKEN: ${{ secrets.REMOTE_IOT_SPIKE_TOKEN }}
+    # No secrets here: this job runs PR code. The live run is in the live-iot job.
     steps:
       - uses: actions/checkout@v4
       - run: swift build --package-path swift/spikes/MqttSpike
       - run: swift test --package-path swift/spikes/MqttSpike
-      - name: Run live spike (only when the secret exists, never on fork PRs)
-        if: ${{ env.REMOTE_IOT_SPIKE_TOKEN != '' }}
-        run: swift run --package-path swift/spikes/MqttSpike mqtt-spike
 
   # Builds and tests the shared package for an iOS Simulator. Not verified on a runner yet,
-  # so failures do not fail the workflow.
+  # so failures do not fail the workflow. TODO(M0.5 follow-up): remove continue-on-error once the first run
+  # shows what fails (RemoteCore deps such as CPty use forkpty and may not build for iOS).
   ios-simulator:
     runs-on: macos-latest
     continue-on-error: true
@@ -57,13 +54,13 @@ jobs:
         working-directory: swift
         run: |
           xcrun simctl list devices available
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; u=[x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']]; print(u[0] if u else sys.exit('no iPhone simulator available'))")
           xcodebuild test -scheme RemoteCore-Package \
             -destination "platform=iOS Simulator,id=$UDID" | tail -n 80
           exit "${PIPESTATUS[0]}"
 
-  # Live AWS IoT check. Runs only on manual dispatch or push to main, and only when the
-  # spike token secret exists. AWS access uses GitHub OIDC when the AWS_ROLE_ARN variable is set.
+  # Live AWS IoT check. Runs only on manual dispatch or push to main. The live step needs the
+  # spike token secret and fails without it. AWS access uses GitHub OIDC when the AWS_ROLE_ARN variable is set.
   live-iot:
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: macos-latest
@@ -71,7 +68,6 @@ jobs:
       id-token: write
       contents: read
     env:
-      REMOTE_IOT_SPIKE_TOKEN: ${{ secrets.REMOTE_IOT_SPIKE_TOKEN }}
       AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
     steps:
       - uses: actions/checkout@v4
@@ -86,6 +82,7 @@ jobs:
         run: |
           aws sts get-caller-identity
           aws iot describe-authorizer --authorizer-name remote-spike-authorizer --query 'authorizerDescription.status'
-      - name: Run live spike
-        if: ${{ env.REMOTE_IOT_SPIKE_TOKEN != '' }}
+      - name: Run live spike (fails if the secret is missing, so a skipped check is never green)
+        env:
+          REMOTE_IOT_SPIKE_TOKEN: ${{ secrets.REMOTE_IOT_SPIKE_TOKEN }}
         run: swift run --package-path swift/spikes/MqttSpike mqtt-spike

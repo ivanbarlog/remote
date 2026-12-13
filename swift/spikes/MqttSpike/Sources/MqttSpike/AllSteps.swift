@@ -3,12 +3,20 @@ import Foundation
 /// Runs every spike path against the live endpoint, printing PASS or FAIL per step. Returns true when all pass.
 public func runAllSpikeSteps(_ cfg: SpikeConfig) async -> Bool {
     func refuses(_ transport: MQTTNIOTransport) async throws -> String {
-        guard let reason = await mqttNIORefusal(cfg, transport: transport, token: "wrong") else { throw SpikeError("bad token accepted") }
-        return "refused (\(reason))"
+        switch await mqttNIOConnectOutcome(cfg, transport: transport, token: "wrong") {
+        case .refused: return "refused (serverClosedConnection)"
+        case .accepted: throw SpikeError("bad token accepted")
+        case .otherError(let e): throw SpikeError("bad token not refused by broker, got: \(e)")
+        }
     }
 
-    func connackOrRefused(_ body: () async throws -> UInt8) async -> String {
-        do { return "CONNACK \(try await body())" } catch { return "refused (\(error))" }
+    /// Passes only on a non-zero CONNACK. Any thrown error is inconclusive (it could be a timeout or TLS failure),
+    /// so it fails until the real refusal error of each Apple path is observed in CI and matched explicitly.
+    func connackOrRefused(_ body: () async throws -> UInt8) async throws -> String {
+        let code: UInt8
+        do { code = try await body() } catch { throw SpikeError("inconclusive, bad-token connect threw: \(error)") }
+        guard code != 0 else { throw SpikeError("bad token accepted (CONNACK 0)") }
+        return "CONNACK \(code)"
     }
 
     var steps: [(String, () async throws -> String)] = [
@@ -20,11 +28,11 @@ public func runAllSpikeSteps(_ cfg: SpikeConfig) async -> Bool {
     #if canImport(Network)
     steps += [
         ("URLSessionWebSocketTask good token", { "CONNACK \(try await runURLSessionWebSocket(cfg))" }),
-        ("URLSessionWebSocketTask bad token", { await connackOrRefused { try await runURLSessionWebSocket(cfg, token: "wrong") } }),
+        ("URLSessionWebSocketTask bad token", { try await connackOrRefused { try await runURLSessionWebSocket(cfg, token: "wrong") } }),
         ("mqtt-nio NIOTransportServices ALPN", { try await runMQTTNIO(cfg, transport: .tcpALPNTransportServices) }),
         ("mqtt-nio NIOTransportServices bad token refused", { try await refuses(.tcpALPNTransportServices) }),
         ("NWConnection ALPN good token", { "CONNACK \(try await runNetworkFramework(cfg))" }),
-        ("NWConnection ALPN bad token", { await connackOrRefused { try await runNetworkFramework(cfg, token: "wrong") } }),
+        ("NWConnection ALPN bad token", { try await connackOrRefused { try await runNetworkFramework(cfg, token: "wrong") } }),
     ]
     #endif
 

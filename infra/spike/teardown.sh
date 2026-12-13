@@ -3,7 +3,12 @@
 set -uo pipefail
 source "$(dirname "$0")/common.sh"
 DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
-run() { if [ $DRY = 1 ]; then echo "[dry-run] $*"; else "$@" >/dev/null 2>&1 || true; fi; }
+FAILED=0
+run() {
+  if [ $DRY = 1 ]; then echo "[dry-run] $*"; return; fi
+  local err
+  if ! err=$("$@" 2>&1 >/dev/null); then FAILED=1; echo "  FAILED: $* -> $err" >&2; fi
+}
 exists() { "$@" >/dev/null 2>&1; }
 
 echo "Resources (region eu-central-1):"
@@ -30,4 +35,5 @@ if exists aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/$NAM
 fi
 if [ -f "$ENVFILE" ]; then echo "  local $ENVFILE"; [ $DRY = 1 ] || rm -f "$ENVFILE"; fi
 [ $DRY = 1 ] || rm -rf "$DIR/dist"
+if [ $FAILED = 1 ]; then echo "finished with failures, re-run after fixing the errors above" >&2; exit 1; fi
 echo "done"

@@ -2,7 +2,7 @@
 
 Region is always eu-central-1. Scripts:
 
-- `./deploy.sh [--default]` creates role, Lambda (nodejs22.x), IoT authorizer (signingDisabled) and the invoke permission. Writes `.spike-env` (gitignored) with the token. `--default` also sets it as the account default authorizer.
+- `./deploy.sh [--default]` creates role, Lambda (nodejs22.x), IoT authorizer (signingDisabled) and the invoke permission. Writes `.spike-env` (gitignored) with the token. `--default` also sets it as the account default authorizer. That changes auth for the whole account, so it refuses to run unless `CONFIRM_ACCOUNT_WIDE_DEFAULT=<account id>` is set.
 - `./teardown.sh [--dry-run]` removes everything. Idempotent.
 - `node probe.mjs [--mode=username|default]` independent check with the node `mqtt` package.
 

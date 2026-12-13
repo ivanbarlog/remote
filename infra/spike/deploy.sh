@@ -39,8 +39,17 @@ if ! aws iot describe-authorizer --authorizer-name "$NAME" >/dev/null 2>&1; then
     --status ACTIVE --signing-disabled --tags Key=project,Value=remote Key=purpose,Value=spike >/dev/null
 fi
 AUTH_ARN=$(aws iot describe-authorizer --authorizer-name "$NAME" --query authorizerDescription.authorizerArn --output text)
-aws lambda add-permission --function-name "$NAME" --statement-id iot-invoke --action lambda:InvokeFunction \
-  --principal iot.amazonaws.com --source-arn "$AUTH_ARN" >/dev/null 2>&1 || true
+if ! aws lambda get-policy --function-name "$NAME" --query Policy --output text 2>/dev/null | grep -q iot-invoke; then
+  aws lambda add-permission --function-name "$NAME" --statement-id iot-invoke --action lambda:InvokeFunction \
+    --principal iot.amazonaws.com --source-arn "$AUTH_ARN" >/dev/null
+fi
 
-if [ "${1:-}" = "--default" ]; then aws iot set-default-authorizer --authorizer-name "$NAME" >/dev/null 2>&1 || true; fi
+if [ "${1:-}" = "--default" ]; then
+  # Changes authentication for every IoT connection in the account that names no authorizer.
+  if [ "${CONFIRM_ACCOUNT_WIDE_DEFAULT:-}" != "$ACCOUNT" ]; then
+    echo "refusing --default: set CONFIRM_ACCOUNT_WIDE_DEFAULT=$ACCOUNT to confirm an account-wide change" >&2
+    exit 1
+  fi
+  aws iot set-default-authorizer --authorizer-name "$NAME" >/dev/null
+fi
 echo "deployed: $NAME ($AUTH_ARN); secrets in $ENVFILE"

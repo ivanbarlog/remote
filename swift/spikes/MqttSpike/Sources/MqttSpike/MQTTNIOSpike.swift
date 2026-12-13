@@ -82,20 +82,32 @@ func makeMQTTNIOClient(_ cfg: SpikeConfig, transport: MQTTNIOTransport, token: S
     }
 }
 
-/// Returns true when the broker refuses the connection (the expected result for a bad token).
+/// Returns true only when the broker refused the connection (the expected result for a bad token).
+/// Timeouts, DNS and TLS failures count as not refused.
 public func mqttNIORefuses(_ cfg: SpikeConfig, transport: MQTTNIOTransport, token: String) async -> Bool {
-    await mqttNIORefusal(cfg, transport: transport, token: token) != nil
+    if case .refused = await mqttNIOConnectOutcome(cfg, transport: transport, token: token) { return true }
+    return false
 }
 
-/// Returns the connect error for a refused connection, or nil when the broker accepted it.
-public func mqttNIORefusal(_ cfg: SpikeConfig, transport: MQTTNIOTransport, token: String) async -> String? {
+public enum ConnectOutcome: Sendable {
+    case accepted
+    /// The broker closed the connection (`MQTTError.serverClosedConnection`), which is how IoT reports a denied authorizer.
+    case refused
+    /// Any other failure, such as a timeout, DNS or TLS error. Proves nothing about the authorizer.
+    case otherError(String)
+}
+
+public func mqttNIOConnectOutcome(_ cfg: SpikeConfig, transport: MQTTNIOTransport, token: String) async -> ConnectOutcome {
     let client = makeMQTTNIOClient(cfg, transport: transport, token: token)
     defer { Task { try? await client.shutdown() } }
     do {
         _ = try await withTimeout(seconds: 12) { try await client.connect() }
-        return nil
+        return .accepted
+    } catch let error as MQTTError {
+        if case .serverClosedConnection = error { return .refused }
+        return .otherError("\(error)")
     } catch {
-        return "\(error)"
+        return .otherError("\(error)")
     }
 }
 
