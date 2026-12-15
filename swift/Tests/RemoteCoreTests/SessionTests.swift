@@ -1,9 +1,12 @@
 import XCTest
 @testable import RemoteCore
 
+private final class MachineBox { var machine: SessionMachine? }
+
 private final class Harness {
     private let lock = NSLock()
     var sleeps: [TimeInterval] = []
+    var stables = 0
     var states: [SessionState] = []
     var ids: [String] = []
     func record<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
@@ -129,18 +132,28 @@ final class SessionTests: XCTestCase {
         let b = FakeBroker()
         let h = Harness()
         let tr = b.makeClient()
+        let box = MachineBox()
         let m = SessionMachine(SessionConfig(
             transport: tr, clientIDPrefix: "a", stableAfter: 60,
             random: { 0.999999 }, randomSuffix: { "x" },
             sleep: { d in
-                if d == 60 { return } // the connection counts as stable immediately
+                if d == 60 { h.record { h.stables += 1 }; return } // the connection counts as stable immediately
                 let count = h.record { h.sleeps.append(d); return h.sleeps.count }
                 if count >= 3 { throw CancellationError() }
             },
             onConnected: { id in
+                h.record { h.ids.append(id) }
                 let tr2 = tr
-                DispatchQueue.global().async { b.drop(clientID: tr2.clientID) }
+                // Drop only after the stable timer fired and the machine applied the reset
+                // (failureCount is 1 after the previous drop, 0 once the reset ran).
+                Task {
+                    while box.machine?.failureCount != 0 || h.record({ h.stables }) < h.record({ h.ids.count }) {
+                        try? await Task.sleep(nanoseconds: 1_000_000)
+                    }
+                    b.drop(clientID: tr2.clientID)
+                }
             }))
+        box.machine = m
         await m.run()
         // Every connection was stable, so the delay never grows past the first step.
         XCTAssertEqual(h.sleeps, [1, 1, 1])
