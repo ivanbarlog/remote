@@ -6,16 +6,31 @@ A Swift agent on the Mac owns a PTY inside tmux and streams its bytes over MQTT.
 
 ## Architecture
 
-```
- iPhone (Swift app)                AWS                     Mac (Swift agent)
-+------------------+        +----------------+        +------------------------+
-| SwiftTerm view   |        |  IoT Core      |        | remote-agent           |
-| RemoteCore       | <----> |  MQTT broker   | <----> | RemoteCore             |
-|  (shared package)|  MQTT  |  custom        |  MQTT  |  session, chunk, proto |
-| MQTT client      |  / WSS |  authorizer    |  / WSS |  topic, crypto         |
-+------------------+        +----------------+        | AgentKit: PTY          |
-                                                      |    tmux -> kiro-cli    |
-                                                      +------------------------+
+```mermaid
+flowchart LR
+    subgraph iPhone["iPhone (Swift app)"]
+        direction TB
+        I1["SwiftTerm view"]
+        I2["RemoteCore (shared package)"]
+        I3["MQTT client"]
+        I1 --- I2 --- I3
+    end
+    subgraph AWS["AWS"]
+        direction TB
+        IOT["IoT Core MQTT broker"]
+        AUTH["Custom authorizer Lambda"]
+        IOT -.-> AUTH
+    end
+    subgraph Mac["Mac (Swift agent)"]
+        direction TB
+        M1["remote-agent"]
+        M2["RemoteCore: session, chunk, proto, topic, crypto"]
+        M3["AgentKit: PTY"]
+        M4["tmux, kiro-cli"]
+        M1 --- M2 --- M3 --- M4
+    end
+    iPhone <-->|"MQTT over WSS"| AWS
+    AWS <-->|"MQTT over WSS"| Mac
 ```
 
 Per-session topics: `remote/<deviceId>/<sessionId>/{out,in,ctl}`. Details in [docs/architecture.md](docs/architecture.md).
