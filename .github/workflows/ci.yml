@@ -36,12 +36,9 @@ jobs:
       - run: swift build --package-path swift/spikes/MqttSpike
       - run: swift test --package-path swift/spikes/MqttSpike
 
-  # Builds and tests the shared package for an iOS Simulator. Not verified on a runner yet,
-  # so failures do not fail the workflow. TODO(M0.5 follow-up): remove continue-on-error once the first run
-  # shows what fails (RemoteCore deps such as CPty use forkpty and may not build for iOS).
+  # Builds and tests the shared package for an iOS Simulator.
   ios-simulator:
     runs-on: macos-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Build for iOS Simulator
