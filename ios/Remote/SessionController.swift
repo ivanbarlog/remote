@@ -94,7 +94,7 @@ final class SessionController {
             Task { @MainActor in self?.finish(.refused(reason)) }
         }
         link.onLostOutput = { @Sendable [weak self] in
-            Task { @MainActor in self?.lostOutput = true }
+            Task { @MainActor in self?.requestRedraw() }
         }
         link.onPeerHello = { @Sendable [weak self] in
             await self?.peerReady()
@@ -102,6 +102,14 @@ final class SessionController {
         link.onState = { @Sendable [weak self] state in
             Task { @MainActor in self?.apply(state) }
         }
+    }
+
+    /// Output was lost (the agent's replay buffer overflowed). The agent repaints the whole screen through tmux.
+    private func requestRedraw() {
+        lostOutput = true
+        var redraw = Message(kind: .signal)
+        redraw.signal = "REDRAW"
+        Task { [link] in await link.sendControl(redraw) }
     }
 
     /// The agent answered after a successful handshake: the pairing is done and the session is live.
