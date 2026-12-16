@@ -1,3 +1,4 @@
+import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { queryAll } from "@beesolve/dynamo-helpers";
@@ -34,29 +35,45 @@ export function tokensTable(props: { readonly client: DynamoDBDocumentClient; re
           TableName: props.tableName,
           IndexName: phoneIndexName,
           KeyConditionExpression: "deviceId = :device AND phoneKey = :phone",
-          FilterExpression: "attribute_not_exists(revokedAt)",
           ExpressionAttributeValues: { ":device": deviceId, ":phone": phoneKey },
           ProjectionExpression: "tokenHash",
         },
       });
       const hashes = items.flatMap((item) => (typeof item["tokenHash"] === "string" ? [item["tokenHash"]] : []));
+      // The index projects keys only, so already revoked tokens are skipped by the update condition, not a filter.
       const revokedAt = Date.now();
-      await Promise.all(
-        hashes.map((tokenHash) =>
-          props.client.send(
-            new UpdateCommand({
-              TableName: props.tableName,
-              Key: { tokenHash },
-              UpdateExpression: "SET revokedAt = :at",
-              ConditionExpression: "attribute_exists(tokenHash)",
-              ExpressionAttributeValues: { ":at": revokedAt },
-            }),
-          ),
-        ),
+      const results = await Promise.all(
+        hashes.map((tokenHash) => markRevoked({ client: props.client, tableName: props.tableName, tokenHash, revokedAt })),
       );
-      return hashes.length;
+      return results.filter(Boolean).length;
     },
   };
+}
+
+interface MarkRevokedProps {
+  readonly client: DynamoDBDocumentClient;
+  readonly tableName: string;
+  readonly tokenHash: string;
+  readonly revokedAt: number;
+}
+
+/** Returns false when the token was already revoked or no longer exists. */
+async function markRevoked(props: MarkRevokedProps): Promise<boolean> {
+  try {
+    await props.client.send(
+      new UpdateCommand({
+        TableName: props.tableName,
+        Key: { tokenHash: props.tokenHash },
+        UpdateExpression: "SET revokedAt = :at",
+        ConditionExpression: "attribute_exists(tokenHash) AND attribute_not_exists(revokedAt)",
+        ExpressionAttributeValues: { ":at": props.revokedAt },
+      }),
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof ConditionalCheckFailedException) return false;
+    throw error;
+  }
 }
 
 function toOwner(item: Record<string, unknown> | undefined): TokenOwner | null {
