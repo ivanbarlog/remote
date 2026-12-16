@@ -1,10 +1,11 @@
 import Foundation
 @preconcurrency import MQTTNIO
 import NIOCore
-import NIOPosix
-import NIOSSL
 #if canImport(Network)
 import NIOTransportServices
+#else
+import NIOPosix
+import NIOSSL
 #endif
 
 /// Where and how to reach the IoT Core data endpoint.
