@@ -38,7 +38,7 @@ endif
 
 # SwiftTerm (pinned to an exact version in ios/project.yml) ships a build plugin. Xcode asks to trust it
 # interactively, so the command line skips that check.
-IOS_FLAGS := CODE_SIGNING_ALLOWED=NO -skipPackagePluginValidation
+IOS_FLAGS := -skipPackagePluginValidation
 
 ios-project:
 	cd ios && mise exec -- xcodegen generate --quiet

@@ -16,6 +16,19 @@ struct Device: Codable, Identifiable, Equatable {
     var id: String { deviceID }
 }
 
+enum PairingError: LocalizedError, Equatable {
+    case badSession, notACode, noPairingURL, usedOrExpired
+
+    var errorDescription: String? {
+        switch self {
+        case .badSession: return "The session id may contain only letters, digits, - and _."
+        case .notACode: return "That is not a remote pairing code."
+        case .noPairingURL: return "This code has no pairing URL. Start remote-agent pair with --pairing-url."
+        case .usedOrExpired: return "The code was already used or has expired. Run remote-agent pair again."
+        }
+    }
+}
+
 /// Where the store keeps its data. Tests use memory.
 protocol DeviceStorage {
     func loadDevices() throws -> [Device]
@@ -50,6 +63,24 @@ final class DeviceStore {
         devices.removeAll { $0.deviceID == code.deviceID }
         devices.append(device)
         try storage.saveDevices(devices)
+    }
+
+    /// Validates a scanned or pasted code, redeems the phone's IoT token and stores the device.
+    func pair(
+        uri: String, sessionID: String, client: PairingClient = HTTPPairingClient(),
+        phoneKey: () throws -> NoiseKeyPair = PhoneIdentity.load
+    ) async throws -> Device {
+        guard Topic.isSafeID(sessionID) else { throw PairingError.badSession }
+        guard let code = try? PairingCode(uri: uri.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw PairingError.notACode }
+        guard code.pairingURL != nil else { throw PairingError.noPairingURL }
+        let key = try phoneKey()
+        let token: String
+        do { token = try await client.redeem(code: code, phoneKey: key.publicKey) } catch PairingClientError.rejected(400) {
+            throw PairingError.usedOrExpired
+        }
+        try add(code: code, token: token, sessionID: sessionID)
+        guard let device = devices.first(where: { $0.deviceID == code.deviceID }) else { throw PairingError.notACode }
+        return device
     }
 
     func token(for device: Device) -> String? {
