@@ -37,8 +37,13 @@ function memoryOffers(clock: { now: Date }): OfferStore & { readonly offers: Rec
 }
 
 function memoryCredentials(): CredentialStore & { readonly issued: Array<{ deviceId: string; phoneKey: string }> } {
-  const owners: Record<string, TokenOwner> = { agentToken: { deviceId: "mac1", role: "agent" }, phoneToken: { deviceId: "mac1", role: "phone" } };
+  const owners: Record<string, TokenOwner> = {
+    agentToken: { deviceId: "mac1", role: "agent" },
+    otherAgentToken: { deviceId: "mac2", role: "agent" },
+    phoneToken: { deviceId: "mac1", role: "phone" },
+  };
   const issued: Array<{ deviceId: string; phoneKey: string }> = [];
+  const phoneKeys: Record<string, string> = {};
   return {
     issued,
     lookup: async (token) => owners[token] ?? null,
@@ -46,7 +51,16 @@ function memoryCredentials(): CredentialStore & { readonly issued: Array<{ devic
       issued.push({ deviceId, phoneKey });
       const token = `issued-${issued.length}`;
       owners[token] = { deviceId, role: "phone" };
+      phoneKeys[token] = phoneKey;
       return token;
+    },
+    revokePhone: async ({ deviceId, phoneKey }) => {
+      const matches = Object.keys(phoneKeys).filter((token) => phoneKeys[token] === phoneKey && owners[token]?.deviceId === deviceId);
+      for (const token of matches) {
+        delete owners[token];
+        delete phoneKeys[token];
+      }
+      return matches.length;
     },
   };
 }
@@ -99,6 +113,31 @@ describe("pairing service", () => {
     clock.now = new Date(clock.now.getTime() + 11_000);
     expect((await service.offer({ agentToken: "agentToken", redeemKeyHash: hashToken("x".repeat(43)) })).kind).toBe("created");
     expect(await service.redeem({ redeemKey, phoneKey })).toEqual({ kind: "invalid" });
+  });
+});
+
+describe("revoke", () => {
+  test("an agent revokes its phone's IoT token, and only on its own device", async () => {
+    const { service, credentials } = setup();
+    await service.offer({ agentToken: "agentToken", redeemKeyHash: hashToken(redeemKey) });
+    const redeemed = await service.redeem({ redeemKey, phoneKey });
+    if (redeemed.kind !== "redeemed") throw new Error("redeem failed");
+    expect(await service.revoke({ agentToken: "otherAgentToken", phoneKey })).toEqual({ kind: "revoked", count: 0 });
+    expect(await credentials.lookup(redeemed.token)).not.toBeNull();
+    expect(await service.revoke({ agentToken: "agentToken", phoneKey })).toEqual({ kind: "revoked", count: 1 });
+    expect(await credentials.lookup(redeemed.token)).toBeNull();
+    expect(await service.revoke({ agentToken: "phoneToken", phoneKey })).toEqual({ kind: "unauthorized" });
+  });
+
+  test("over HTTP", async () => {
+    const { app, service } = setup();
+    await service.offer({ agentToken: "agentToken", redeemKeyHash: hashToken(redeemKey) });
+    await service.redeem({ redeemKey, phoneKey });
+    expect((await app(post("/revoke", { phoneKey }))).status).toBe(401);
+    expect((await app(post("/revoke", { phoneKey: "x" }, "agentToken"))).status).toBe(400);
+    const response = await app(post("/revoke", { phoneKey }, "agentToken"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ revoked: 1 });
   });
 });
 

@@ -1,12 +1,13 @@
 import { ActionTokens } from "@beesolve/action-tokens/cdk";
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
-import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
+import { AttributeType, BillingMode, ProjectionType, Table } from "aws-cdk-lib/aws-dynamodb";
 import { CfnAuthorizer } from "aws-cdk-lib/aws-iot";
 import { Architecture, FunctionUrlAuthType, Runtime } from "aws-cdk-lib/aws-lambda";
 import { NodejsFunction, OutputFormat } from "aws-cdk-lib/aws-lambda-nodejs";
 import { ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
 import type { Construct } from "constructs";
+import { phoneIndexName } from "./credentials";
 
 export const authorizerName = "remote-authorizer";
 
@@ -29,6 +30,12 @@ export class RemoteStack extends Stack {
       billingMode: BillingMode.PAY_PER_REQUEST,
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
       removalPolicy: RemovalPolicy.RETAIN,
+    });
+    this.tokens.addGlobalSecondaryIndex({
+      indexName: phoneIndexName,
+      partitionKey: { name: "deviceId", type: AttributeType.STRING },
+      sortKey: { name: "phoneKey", type: AttributeType.STRING },
+      projectionType: ProjectionType.KEYS_ONLY,
     });
 
     const logGroup = new LogGroup(this, "AuthorizerLogs", {

@@ -56,6 +56,21 @@ describe("RemoteStack", () => {
     expect(actions).not.toContain("dynamodb:*");
   });
 
+  test("tokens table has the device and phone key index", () => {
+    template.hasResourceProperties("AWS::DynamoDB::Table", {
+      GlobalSecondaryIndexes: [
+        {
+          IndexName: "byDevicePhone",
+          KeySchema: [
+            { AttributeName: "deviceId", KeyType: "HASH" },
+            { AttributeName: "phoneKey", KeyType: "RANGE" },
+          ],
+          Projection: { ProjectionType: "KEYS_ONLY" },
+        },
+      ],
+    });
+  });
+
   test("pairing is a public Function URL with no IAM auth", () => {
     template.hasResourceProperties("AWS::Lambda::Url", { AuthType: "NONE" });
     template.hasOutput("PairingUrl", {});

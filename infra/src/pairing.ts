@@ -11,7 +11,11 @@ import type { Role } from "./policy";
 export interface PairingService {
   readonly offer: (props: { readonly agentToken: string; readonly redeemKeyHash: string }) => Promise<OfferResult>;
   readonly redeem: (props: { readonly redeemKey: string; readonly phoneKey: string }) => Promise<RedeemResult>;
+  /** Agent: revokes every IoT token issued to `phoneKey` on the agent's device. */
+  readonly revoke: (props: { readonly agentToken: string; readonly phoneKey: string }) => Promise<RevokeResult>;
 }
+
+export type RevokeResult = { readonly kind: "revoked"; readonly count: number } | { readonly kind: "unauthorized" };
 
 export type OfferResult =
   | { readonly kind: "created"; readonly deviceId: string; readonly expiresAt: Date }
@@ -51,6 +55,8 @@ export interface CredentialStore {
   readonly lookup: (token: string) => Promise<TokenOwner | null>;
   /** Stores a new token for the phone and returns it. */
   readonly issuePhone: (props: { readonly deviceId: string; readonly phoneKey: string }) => Promise<string>;
+  /** Marks the phone's tokens on this device revoked and returns how many changed. */
+  readonly revokePhone: (props: { readonly deviceId: string; readonly phoneKey: string }) => Promise<number>;
 }
 
 export interface PairingServiceProps {
@@ -88,6 +94,12 @@ export function createPairingService(props: PairingServiceProps): PairingService
       if (deviceId == null) return { kind: "invalid" };
       const token = await props.credentials.issuePhone({ deviceId, phoneKey });
       return { kind: "redeemed", deviceId, token };
+    },
+    revoke: async ({ agentToken, phoneKey }) => {
+      const owner = await props.credentials.lookup(agentToken);
+      if (owner == null || owner.role !== "agent") return { kind: "unauthorized" };
+      const count = await props.credentials.revokePhone({ deviceId: owner.deviceId, phoneKey });
+      return { kind: "revoked", count };
     },
   };
 }
