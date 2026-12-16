@@ -73,8 +73,9 @@ States: `disconnected`, `connecting`, `connected`, `backoff`, `closed`.
 
 All shared code lives in the Swift package `RemoteCore` (`swift/`), used by the agent and the iOS app.
 
-- `Transport` is a protocol (`connect`, `subscribe`, `publish`, events) with an MQTT implementation (M3) and `FakeBroker`, an in-memory implementation for tests and loopback mode.
+- `Transport` is a protocol (`connect`, `subscribe`, `publish`, events) with `MqttTransport` (mqtt-nio, TLS on 443 with ALPN `mqtt`, custom authorizer in the MQTT username and password, one fresh `MQTTClient` per connect) and `FakeBroker`, an in-memory implementation for tests and loopback mode.
 - `SessionMachine` runs the reconnect state machine. `ReliableChannel` adds seq, ack and replay. `SessionLink` combines them with a `Transport`, topics and chunking.
 - Crypto (M4) uses CryptoKit (Curve25519, ChaChaPoly, HKDF) and stores keys in the Keychain on Apple platforms.
 - `AgentKit` (macOS agent only) runs `tmux` with `kiro-cli` on a PTY made by `forkpty` through the `CPty` shim, and exposes read, write, resize.
-- `remote-agent` is the executable that wires them together.
+- `remote-agent` is the executable that wires them together. `remote-agent --device-id ID --session ID --endpoint HOST --authorizer NAME [-- command]` runs a command on a PTY through IoT Core, with the token in `REMOTE_TOKEN`.
+- `remote-client` is the CLI test client with the same options. It attaches the local terminal (raw mode, Ctrl-] quits) to an agent session and sends the window size when the agent says hello.

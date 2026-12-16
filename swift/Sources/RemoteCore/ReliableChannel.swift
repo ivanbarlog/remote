@@ -22,6 +22,8 @@ public final class ReliableChannel {
         /// True when the peer could not replay everything we missed. Output was lost and the
         /// application should request a snapshot.
         public var lostOutput = false
+        /// True when the frame was a `hello` from the peer. The peer is subscribed and listening.
+        public var peerHello = false
     }
 
     private let lock = NSLock()
@@ -114,6 +116,7 @@ public final class ReliableChannel {
     }
 
     private func receiveHello(_ message: Message, into result: inout Received) {
+        result.peerHello = true
         trim(through: min(message.lastSeq, nextSeq - 1))
         if message.seq > lastReceived + 1 {
             lastReceived = message.seq - 1

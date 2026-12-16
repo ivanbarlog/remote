@@ -10,10 +10,14 @@ let package = Package(
     products: [
         .library(name: "RemoteCore", targets: ["RemoteCore"]),
         .executable(name: "remote-agent", targets: ["remote-agent"]),
+        .executable(name: "remote-client", targets: ["remote-client"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/swift-server-community/mqtt-nio.git", exact: "2.13.0"),
     ],
     targets: [
         // Shared by the agent and the iOS app: protocol, topics, chunking, session state machine, transport interface.
-        .target(name: "RemoteCore"),
+        .target(name: "RemoteCore", dependencies: [.product(name: "MQTTNIO", package: "mqtt-nio")]),
         // Thin C shim for forkpty and TIOCSWINSZ, which Swift cannot call directly.
         .target(
             name: "CPty",
@@ -22,6 +26,8 @@ let package = Package(
         // Mac agent internals: PTY and loopback mode.
         .target(name: "AgentKit", dependencies: ["RemoteCore", "CPty"]),
         .executableTarget(name: "remote-agent", dependencies: ["AgentKit", "RemoteCore"]),
+        // CLI test client: attaches the local terminal to an agent session.
+        .executableTarget(name: "remote-client", dependencies: ["RemoteCore", "CPty"]),
         .testTarget(name: "RemoteCoreTests", dependencies: ["RemoteCore"]),
         .testTarget(name: "AgentKitTests", dependencies: ["AgentKit", "RemoteCore"]),
     ]

@@ -56,6 +56,8 @@ public final class SessionLink {
     public var onControl: ((Message) -> Void)?
     /// Called when the peer could not replay everything. The agent should send a snapshot.
     public var onLostOutput: (() -> Void)?
+    /// Called for every `hello` from the peer, so the peer is known to be subscribed. The phone sends its size here.
+    public var onPeerHello: (() async -> Void)?
     /// Called after each successful connect and subscribe, before `hello` is sent.
     public var onConnected: (() -> Void)?
     public var onState: ((SessionState) -> Void)?
@@ -177,6 +179,7 @@ public final class SessionLink {
         for control in received.control { onControl?(control) }
         if received.lostOutput { onLostOutput?() }
         for outgoing in received.outgoing { await publish(outgoing) }
+        if received.peerHello { await onPeerHello?() }
     }
 
     private func unchunk(_ payload: Data) -> Data? {
