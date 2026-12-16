@@ -1,11 +1,7 @@
 import CPty
 import Foundation
 
-#if canImport(Darwin)
 import Darwin
-#else
-import Glibc
-#endif
 
 public enum PTYError: Error, Equatable {
     case spawnFailed(Int32)
@@ -37,7 +33,7 @@ public final class PTY {
             let n = buf.withUnsafeMutableBytes { sysRead(master, $0.baseAddress, max) }
             if n > 0 { return Data(buf[0..<n]) }
             if n < 0 && errno == EINTR { continue }
-            return Data() // EOF, or EIO once the child exits on Linux
+            return Data() // EOF, or EIO once the child has exited
         }
     }
 
@@ -79,25 +75,13 @@ public final class PTY {
 }
 
 private func sysRead(_ fd: Int32, _ buf: UnsafeMutableRawPointer?, _ n: Int) -> Int {
-    #if canImport(Darwin)
     return Darwin.read(fd, buf, n)
-    #else
-    return Glibc.read(fd, buf, n)
-    #endif
 }
 
 private func sysWrite(_ fd: Int32, _ buf: UnsafeRawPointer, _ n: Int) -> Int {
-    #if canImport(Darwin)
     return Darwin.write(fd, buf, n)
-    #else
-    return Glibc.write(fd, buf, n)
-    #endif
 }
 
 private func sysClose(_ fd: Int32) -> Int32 {
-    #if canImport(Darwin)
     return Darwin.close(fd)
-    #else
-    return Glibc.close(fd)
-    #endif
 }

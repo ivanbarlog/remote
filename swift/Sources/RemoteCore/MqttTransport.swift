@@ -1,12 +1,7 @@
 import Foundation
 @preconcurrency import MQTTNIO
 import NIOCore
-#if canImport(Network)
 import NIOTransportServices
-#else
-import NIOPosix
-import NIOSSL
-#endif
 
 /// Where and how to reach the IoT Core data endpoint.
 public struct MqttEndpoint {
@@ -120,7 +115,7 @@ public final class MqttTransport: Transport {
             configuration: configuration)
     }
 
-    #if canImport(Network)
+    /// Network.framework TLS through NIOTransportServices, so iOS and macOS use the system TLS stack.
     private static func tlsConfiguration() -> MQTTClient.TLSConfigurationType {
         .ts(TSTLSConfiguration(applicationProtocols: ["mqtt"]))
     }
@@ -128,17 +123,6 @@ public final class MqttTransport: Transport {
     private static func eventLoopGroupProvider() -> NIOEventLoopGroupProvider {
         .shared(NIOTSEventLoopGroup.singleton)
     }
-    #else
-    private static func tlsConfiguration() -> MQTTClient.TLSConfigurationType {
-        var tls = TLSConfiguration.makeClientConfiguration()
-        tls.applicationProtocols = ["mqtt"]
-        return .niossl(tls)
-    }
-
-    private static func eventLoopGroupProvider() -> NIOEventLoopGroupProvider {
-        .shared(MultiThreadedEventLoopGroup.singleton)
-    }
-    #endif
 
     private func install(_ client: MQTTClient) -> Int {
         lock.lock(); defer { lock.unlock() }

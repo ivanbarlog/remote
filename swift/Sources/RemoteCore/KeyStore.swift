@@ -1,8 +1,6 @@
 import Foundation
 
-#if canImport(Security)
 import Security
-#endif
 
 /// Stores a Noise static private key.
 public protocol KeyStore {
@@ -15,7 +13,6 @@ public enum KeyStoreError: Error, Equatable {
     case corrupt
 }
 
-#if canImport(Security)
 /// Keychain item, this device only, never synced to iCloud Keychain (ADR-004).
 ///
 /// macOS: generic password in the login keychain, readable after first unlock.
@@ -81,9 +78,8 @@ public final class KeychainKeyStore: KeyStore {
         guard status == errSecSuccess else { throw KeyStoreError.keychain(status) }
     }
 }
-#endif
 
-/// Private key in a file readable only by the owner. For Linux and tests.
+/// Private key in a file readable only by the owner. For the CLI test client and tests.
 public final class FileKeyStore: KeyStore {
     private let url: URL
     public init(url: URL) { self.url = url }

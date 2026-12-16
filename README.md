@@ -55,7 +55,7 @@ make build   # swift build, infra typecheck
 make test    # swift test, bun test
 ```
 
-Requires Swift 5.9 or later (the agent targets macOS, the package also builds on Linux) and Bun. Swift and infra targets are optional if the toolchain is missing.
+Requires Swift 5.9 or later (macOS for the agent, iOS for the app; the package is Apple-only) and Bun. Swift and infra targets are optional if the toolchain is missing.
 
 ## Security model (summary)
 
