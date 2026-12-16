@@ -1,9 +1,13 @@
-// remote-agent runs the Mac side of remote: a command on a PTY, reachable through AWS IoT Core.
+// remote-agent runs the Mac side of remote: a command on a PTY, reachable through AWS IoT Core,
+// end-to-end encrypted with Noise IK. The token is read from REMOTE_TOKEN, never from arguments.
 //
-//   remote-agent --device-id ID --session ID --endpoint HOST --authorizer NAME [--port N] [-- command args...]
+//   remote-agent pair    --device-id ID --endpoint HOST --authorizer NAME   prints a one-time pairing code
+//   remote-agent phones  --device-id ID                                     lists paired phones
+//   remote-agent revoke  --device-id ID --phone FINGERPRINT                 removes a phone
+//   remote-agent run     --device-id ID --session ID --endpoint HOST --authorizer NAME [--port N] [-- command...]
 //   remote-agent --device-id ID --loopback
 //
-// The authorizer token is read from the REMOTE_TOKEN environment variable, never from arguments.
+// `pair` waits: the code is valid for 5 minutes while the agent also serves the session given with --session.
 import AgentKit
 import Foundation
 import RemoteCore
@@ -15,61 +19,120 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-var deviceID = ""
-var sessionID = ""
-var endpoint = ""
-var authorizer = ""
-var port = 443
-var loopback = false
-var command: [String] = []
-var args = CommandLine.arguments.dropFirst()
-while let arg = args.popFirst() {
-    func value() -> String {
-        guard let next = args.popFirst() else { fail("\(arg) needs a value") }
-        return next
-    }
-    switch arg {
-    case "--version":
-        print(version)
-        exit(0)
-    case "--loopback": loopback = true
-    case "--device-id": deviceID = value()
-    case "--session": sessionID = value()
-    case "--endpoint": endpoint = value()
-    case "--authorizer": authorizer = value()
-    case "--port":
-        guard let parsed = Int(value()), (1...65535).contains(parsed) else { fail("--port must be 1-65535") }
-        port = parsed
-    case "--":
-        command = Array(args)
-        args.removeAll()
-    default: fail("unknown argument \(arg)")
-    }
+func log(_ message: String) {
+    FileHandle.standardError.write(Data("remote-agent: \(message)\n".utf8))
 }
 
-guard Topic.isSafeID(deviceID) else { fail("--device-id is required and must match [A-Za-z0-9_-]{1,128}") }
+struct Options {
+    var command = "run"
+    var deviceID = ""
+    var sessionID = ""
+    var endpoint = ""
+    var authorizer = ""
+    var phone = ""
+    var port = 443
+    var loopback = false
+    var program: [String] = []
+}
 
-if loopback {
+func parse(_ arguments: [String]) -> Options {
+    var options = Options()
+    var args = ArraySlice(arguments)
+    if let first = args.first, ["pair", "phones", "revoke", "run"].contains(first) {
+        options.command = first
+        args = args.dropFirst()
+    }
+    while let arg = args.popFirst() {
+        func value() -> String {
+            guard let next = args.popFirst() else { fail("\(arg) needs a value") }
+            return next
+        }
+        switch arg {
+        case "--version":
+            print(version)
+            exit(0)
+        case "--loopback": options.loopback = true
+        case "--device-id": options.deviceID = value()
+        case "--session": options.sessionID = value()
+        case "--endpoint": options.endpoint = value()
+        case "--authorizer": options.authorizer = value()
+        case "--phone": options.phone = value()
+        case "--port":
+            guard let parsed = Int(value()), (1...65535).contains(parsed) else { fail("--port must be 1-65535") }
+            options.port = parsed
+        case "--":
+            options.program = Array(args)
+            args.removeAll()
+        default: fail("unknown argument \(arg)")
+        }
+    }
+    return options
+}
+
+let options = parse(Array(CommandLine.arguments.dropFirst()))
+guard Topic.isSafeID(options.deviceID) else { fail("--device-id is required and must match [A-Za-z0-9_-]{1,128}") }
+
+if options.loopback {
     do {
-        FileHandle.standardOutput.write(try await Loopback.run(deviceID: deviceID))
+        FileHandle.standardOutput.write(try await Loopback.run(deviceID: options.deviceID))
         exit(0)
     } catch {
         fail("\(error)")
     }
 }
 
-guard !endpoint.isEmpty, !authorizer.isEmpty else { fail("--endpoint and --authorizer are required unless --loopback is set") }
-guard Topic.isSafeID(sessionID) else { fail("--session is required and must match [A-Za-z0-9_-]{1,128}") }
-guard let token = ProcessInfo.processInfo.environment["REMOTE_TOKEN"], !token.isEmpty else {
-    fail("REMOTE_TOKEN is not set")
+let identity: AgentIdentity
+do { identity = try AgentIdentity.load(deviceID: options.deviceID) } catch { fail("cannot load identity: \(error)") }
+
+switch options.command {
+case "phones":
+    for phone in identity.allowList.list {
+        print("\(keyFingerprint(phone.publicKey))  \(phone.label)  paired \(ISO8601DateFormatter().string(from: phone.pairedAt))")
+    }
+    exit(0)
+case "revoke":
+    guard let match = identity.allowList.list.first(where: { keyFingerprint($0.publicKey) == options.phone }) else {
+        fail("no paired phone with fingerprint \(options.phone)")
+    }
+    do { try identity.allowList.revoke(publicKey: match.publicKey) } catch { fail("\(error)") }
+    print("revoked \(options.phone). A running agent refuses its next handshake; an open session lasts until it reconnects.")
+    exit(0)
+default:
+    break
 }
-if command.isEmpty { command = [ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/sh"] }
+
+guard !options.endpoint.isEmpty, !options.authorizer.isEmpty else { fail("--endpoint and --authorizer are required") }
+guard Topic.isSafeID(options.sessionID) else { fail("--session is required and must match [A-Za-z0-9_-]{1,128}") }
+guard let token = ProcessInfo.processInfo.environment["REMOTE_TOKEN"], !token.isEmpty else { fail("REMOTE_TOKEN is not set") }
+
+if options.command == "pair" {
+    let code = PairingCode(
+        host: options.endpoint, authorizer: options.authorizer, deviceID: options.deviceID,
+        agentKey: identity.key.publicKey, secret: identity.allowList.makeOffer())
+    // Written unbuffered so the code appears at once when stdout is a file or a pipe.
+    FileHandle.standardOutput.write(Data("Pairing code (valid for \(Int(AllowList.offerLifetime / 60)) minutes, one use):\n\(code.uri)\n".utf8))
+}
+
+let program = options.program.isEmpty ? [ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/sh"] : options.program
+let allowList = identity.allowList
+let security = SecureChannel(
+    role: .agent, staticKey: identity.key, deviceID: options.deviceID, sessionID: options.sessionID,
+    authorize: { phoneKey, payload in
+        let known = allowList.list.contains { $0.publicKey == phoneKey }
+        let allowed = allowList.authorize(phoneKey: phoneKey, payload: payload)
+        if allowed && !known { log("paired phone \(keyFingerprint(phoneKey))") }
+        if !allowed { log("refused phone \(keyFingerprint(phoneKey))") }
+        return allowed
+    })
 
 do {
-    let transport = MqttTransport(endpoint: MqttEndpoint(host: endpoint, port: port, authorizer: authorizer, token: { token }))
+    let transport = MqttTransport(endpoint: MqttEndpoint(
+        host: options.endpoint, port: options.port, authorizer: options.authorizer, token: { token }))
     let link = try SessionLink(SessionLinkConfig(
-        transport: transport, role: .agent, deviceID: deviceID, sessionID: sessionID, clientIDPrefix: "agent-\(deviceID)"))
-    let pty = try PTY(path: command[0], arguments: Array(command.dropFirst()))
+        transport: transport, role: .agent, deviceID: options.deviceID, sessionID: options.sessionID,
+        clientIDPrefix: "agent-\(options.deviceID)", security: security))
+    allowList.onRevoke = { key in Task { await link.dropPeer(key) } }
+    let pty = try PTY(path: program[0], arguments: Array(program.dropFirst()))
     let status = await AgentSession(pty: pty, link: link).run()
     exit(status ?? 1)
 } catch {

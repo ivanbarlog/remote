@@ -1,7 +1,9 @@
 // remote-client is the CLI test client: it attaches the local terminal to a remote-agent session.
 //
-//   REMOTE_TOKEN=... remote-client --device-id ID --session ID --endpoint HOST --authorizer NAME [--port N]
+//   REMOTE_TOKEN=... remote-client --pair 'remote://pair?...' --session ID     first time: pairs and stores the agent key
+//   REMOTE_TOKEN=... remote-client --device-id ID --session ID                   later: uses the stored pairing
 //
+// The client's key and pairings live in $REMOTE_CLIENT_DIR (default ~/.config/remote-client), mode 0600.
 // Stdin is put in raw mode, so Ctrl-C goes to the remote command. Exit with the remote command or Ctrl-].
 import CPty
 import Foundation
@@ -23,6 +25,7 @@ var sessionID = ""
 var endpoint = ""
 var authorizer = ""
 var port = 443
+var pairURI = ""
 var args = CommandLine.arguments.dropFirst()
 while let arg = args.popFirst() {
     func value() -> String {
@@ -30,6 +33,7 @@ while let arg = args.popFirst() {
         return next
     }
     switch arg {
+    case "--pair": pairURI = value()
     case "--device-id": deviceID = value()
     case "--session": sessionID = value()
     case "--endpoint": endpoint = value()
@@ -40,9 +44,38 @@ while let arg = args.popFirst() {
     default: fail("unknown argument \(arg)")
     }
 }
-guard Topic.isSafeID(deviceID), Topic.isSafeID(sessionID), !endpoint.isEmpty, !authorizer.isEmpty else {
-    fail("--device-id, --session, --endpoint and --authorizer are required")
+let stateDirectory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["REMOTE_CLIENT_DIR"]
+    ?? NSHomeDirectory() + "/.config/remote-client")
+var pairingSecret = Data()
+let pairing: PairingCode
+do {
+    if !pairURI.isEmpty {
+        let code = try PairingCode(uri: pairURI)
+        pairingSecret = code.secret
+        // Stored without the secret, which is single use.
+        var stored = code
+        stored.secret = Data(count: 32)
+        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        FileManager.default.createFile(
+            atPath: stateDirectory.appendingPathComponent("\(code.deviceID).pairing").path,
+            contents: Data(stored.uri.utf8), attributes: [.posixPermissions: 0o600])
+        pairing = code
+    } else {
+        guard Topic.isSafeID(deviceID) else { fail("--device-id or --pair is required") }
+        guard let saved = FileManager.default.contents(atPath: stateDirectory.appendingPathComponent("\(deviceID).pairing").path) else {
+            fail("not paired with \(deviceID); run with --pair first")
+        }
+        pairing = try PairingCode(uri: String(decoding: saved, as: UTF8.self))
+    }
+} catch {
+    fail("bad pairing code: \(error)")
 }
+deviceID = pairing.deviceID
+if endpoint.isEmpty { endpoint = pairing.host }
+if authorizer.isEmpty { authorizer = pairing.authorizer }
+guard Topic.isSafeID(sessionID) else { fail("--session is required") }
+let clientKey: NoiseKeyPair
+do { clientKey = try FileKeyStore(url: stateDirectory.appendingPathComponent("client.key")).loadOrCreate() } catch { fail("\(error)") }
 guard let token = ProcessInfo.processInfo.environment["REMOTE_TOKEN"], !token.isEmpty else { fail("REMOTE_TOKEN is not set") }
 
 var original = termios()
@@ -69,7 +102,10 @@ let transport = MqttTransport(endpoint: MqttEndpoint(host: endpoint, port: port,
 let link: SessionLink
 do {
     link = try SessionLink(SessionLinkConfig(
-        transport: transport, role: .phone, deviceID: deviceID, sessionID: sessionID, clientIDPrefix: "phone-\(deviceID)"))
+        transport: transport, role: .phone, deviceID: deviceID, sessionID: sessionID, clientIDPrefix: "phone-\(deviceID)",
+        security: SecureChannel(
+            role: .phone, staticKey: clientKey, agentKey: pairing.agentKey, deviceID: deviceID, sessionID: sessionID,
+            pairingPayload: pairingSecret)))
 } catch {
     fail("\(error)")
 }
@@ -88,6 +124,11 @@ link.onPeerHello = {
     resize.rows = size.rows
     resize.cols = size.cols
     await link.sendControl(resize)
+}
+link.onRefused = { reason in
+    if interactive { tcsetattr(STDIN_FILENO, TCSANOW, &original) }
+    FileHandle.standardError.write(Data("\r\nremote-client: agent refused this client (\(reason))\r\n".utf8))
+    exit(2)
 }
 link.onLostOutput = {
     FileHandle.standardError.write(Data("\r\nremote-client: output was lost while disconnected\r\n".utf8))
