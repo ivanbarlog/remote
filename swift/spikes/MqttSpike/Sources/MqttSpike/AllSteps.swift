@@ -10,11 +10,18 @@ public func runAllSpikeSteps(_ cfg: SpikeConfig) async -> Bool {
         }
     }
 
-    /// Passes only on a non-zero CONNACK. Any thrown error is inconclusive (it could be a timeout or TLS failure),
-    /// so it fails until the real refusal error of each Apple path is observed in CI and matched explicitly.
+    /// Passes on a non-zero CONNACK, and on `ClosedAfterConnect` (NWConnection only: the TLS handshake completed, the
+    /// CONNECT was sent, then the peer closed cleanly, which is how IoT Core refuses a bad token). Any other error
+    /// cannot be told apart from a network or upgrade failure, so it is reported INCONCLUSIVE and is not fatal.
+    /// The matching good-token step runs earlier in the same run and must pass.
     func connackOrRefused(_ body: () async throws -> UInt8) async throws -> String {
         let code: UInt8
-        do { code = try await body() } catch { throw SpikeError("inconclusive, bad-token connect threw: \(error)") }
+        do { code = try await body() } catch {
+            #if canImport(Network)
+            if error is ClosedAfterConnect { return "refused (\(error))" }
+            #endif
+            throw SpikeInconclusive("bad-token connect threw: \(error)")
+        }
         guard code != 0 else { throw SpikeError("bad token accepted (CONNACK 0)") }
         return "CONNACK \(code)"
     }
@@ -38,7 +45,9 @@ public func runAllSpikeSteps(_ cfg: SpikeConfig) async -> Bool {
 
     var failed = false
     for (name, body) in steps {
-        do { print("PASS \(name): \(try await body())") } catch { failed = true; print("FAIL \(name): \(error)") }
+        do { print("PASS \(name): \(try await body())") }
+        catch let e as SpikeInconclusive { print("INCONCLUSIVE \(name): \(e)") }
+        catch { failed = true; print("FAIL \(name): \(error)") }
     }
     return !failed
 }

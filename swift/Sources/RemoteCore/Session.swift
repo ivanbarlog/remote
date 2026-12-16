@@ -77,6 +77,9 @@ public final class SessionMachine {
     public var state: SessionState { lock.lock(); defer { lock.unlock() }; return _state }
     public var attempt: Int { lock.lock(); defer { lock.unlock() }; return _attempt }
 
+    /// Consecutive failures since the last backoff reset. Internal, for tests.
+    var failureCount: Int { lock.lock(); defer { lock.unlock() }; return failures }
+
     /// Resets the backoff counter. Call it after a successful hello exchange.
     public func markHandshakeOK() { lock.lock(); failures = 0; lock.unlock() }
 

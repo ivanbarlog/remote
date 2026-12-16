@@ -1,9 +1,12 @@
 import XCTest
 @testable import RemoteCore
 
+private final class MachineBox { var machine: SessionMachine? }
+
 private final class Harness {
     private let lock = NSLock()
     var sleeps: [TimeInterval] = []
+    var stables = 0
     var states: [SessionState] = []
     var ids: [String] = []
     func record<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
@@ -17,7 +20,6 @@ final class SessionTests: XCTestCase {
                      afterConnect: ((FakeTransport) -> Void)? = nil) async -> SessionMachine {
         let tr = broker.makeClient()
         var machine: SessionMachine!
-        var task: Task<Void, Never>!
         var n = 0
         let stableSecs = stableAfter ?? stable
         machine = SessionMachine(SessionConfig(
@@ -31,7 +33,7 @@ final class SessionTests: XCTestCase {
                     throw CancellationError()
                 }
                 let count = h.record { h.sleeps.append(d); return h.sleeps.count }
-                if count >= stopAfter { task.cancel(); throw CancellationError() }
+                if count >= stopAfter { throw CancellationError() } // ends run()
             },
             onState: { s in h.record { h.states.append(s) } },
             onConnected: { id in
@@ -39,8 +41,7 @@ final class SessionTests: XCTestCase {
                 try await tr.subscribe("t")
                 afterConnect?(tr)
             }))
-        task = Task { await machine.run() }
-        await task.value
+        await machine.run()
         return machine
     }
 
@@ -65,10 +66,8 @@ final class SessionTests: XCTestCase {
             func setOnConnectionLost(_ handler: @escaping (Error) -> Void) {}
         }
         let spy = Spy()
-        var task: Task<Void, Never>!
-        let m = SessionMachine(SessionConfig(transport: spy, clientIDPrefix: "a", keepAlive: 5, sleep: { _ in task.cancel(); throw CancellationError() }))
-        task = Task { await m.run() }
-        await task.value
+        let m = SessionMachine(SessionConfig(transport: spy, clientIDPrefix: "a", keepAlive: 5, sleep: { _ in throw CancellationError() }))
+        await m.run()
         XCTAssertEqual(spy.keepAlive, 30)
     }
 
@@ -85,9 +84,7 @@ final class SessionTests: XCTestCase {
     func testReconnectUsesFreshClientID() async {
         let b = FakeBroker()
         let h = Harness()
-        var drops = 0
         let m = await run(b, h, stopAfter: 3) { tr in
-            drops += 1
             DispatchQueue.global().async { b.drop(clientID: tr.clientID) }
         }
         XCTAssertEqual(m.state, .closed)
@@ -104,7 +101,7 @@ final class SessionTests: XCTestCase {
         let tr = b.makeClient()
         var task: Task<Void, Never>!
         let connected = expectation(description: "second attempt connected")
-        var ids: [String] = []
+        let h = Harness()
         let m = SessionMachine(SessionConfig(
             transport: tr, clientIDPrefix: "a", stableAfter: 60,
             random: { 0 }, randomSuffix: { "x" },
@@ -112,17 +109,17 @@ final class SessionTests: XCTestCase {
                 if d == 60 { while !Task.isCancelled { try await Task.sleep(nanoseconds: 1_000_000) }; throw CancellationError() }
             },
             onConnected: { id in
-                ids.append(id)
-                if ids.count == 2 { connected.fulfill() }
+                if h.record({ h.ids.append(id); return h.ids.count }) == 2 { connected.fulfill() }
             }))
         task = Task { await m.run() }
         // Lose attempt 1, wait for attempt 2, then fire a stale loss for attempt 1: state must stay connected.
         try await waitFor { m.state == .connected }
-        b.drop(clientID: ids[0])
+        let first = h.record { h.ids[0] }
+        b.drop(clientID: first)
         await fulfillment(of: [connected], timeout: 5)
         try await waitFor { m.state == .connected && m.attempt == 2 }
         // Drop of a client id that no longer exists changes nothing.
-        b.drop(clientID: ids[0])
+        b.drop(clientID: first)
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(m.state, .connected)
         XCTAssertEqual(m.attempt, 2)
@@ -135,23 +132,29 @@ final class SessionTests: XCTestCase {
         let b = FakeBroker()
         let h = Harness()
         let tr = b.makeClient()
-        var task: Task<Void, Never>!
-        var calls = 0
+        let box = MachineBox()
         let m = SessionMachine(SessionConfig(
             transport: tr, clientIDPrefix: "a", stableAfter: 60,
             random: { 0.999999 }, randomSuffix: { "x" },
             sleep: { d in
-                if d == 60 { return } // the connection counts as stable immediately
+                if d == 60 { h.record { h.stables += 1 }; return } // the connection counts as stable immediately
                 let count = h.record { h.sleeps.append(d); return h.sleeps.count }
-                if count >= 3 { task.cancel(); throw CancellationError() }
+                if count >= 3 { throw CancellationError() }
             },
             onConnected: { id in
-                calls += 1
+                h.record { h.ids.append(id) }
                 let tr2 = tr
-                DispatchQueue.global().async { b.drop(clientID: tr2.clientID) }
+                // Drop only after the stable timer fired and the machine applied the reset
+                // (failureCount is 1 after the previous drop, 0 once the reset ran).
+                Task {
+                    while box.machine?.failureCount != 0 || h.record({ h.stables }) < h.record({ h.ids.count }) {
+                        try? await Task.sleep(nanoseconds: 1_000_000)
+                    }
+                    b.drop(clientID: tr2.clientID)
+                }
             }))
-        task = Task { await m.run() }
-        await task.value
+        box.machine = m
+        await m.run()
         // Every connection was stable, so the delay never grows past the first step.
         XCTAssertEqual(h.sleeps, [1, 1, 1])
     }

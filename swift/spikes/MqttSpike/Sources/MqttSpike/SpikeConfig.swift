@@ -42,3 +42,9 @@ public struct SpikeError: Error, CustomStringConvertible, Sendable {
     public let description: String
     public init(_ description: String) { self.description = description }
 }
+
+/// A probe whose outcome cannot be told apart from a network failure. Reported, but does not fail the run.
+public struct SpikeInconclusive: Error, CustomStringConvertible, Sendable {
+    public let description: String
+    public init(_ description: String) { self.description = description }
+}

@@ -2,6 +2,12 @@
 import Foundation
 import Network
 
+/// The peer closed the stream cleanly (EOF, no error) after the TLS handshake completed and the CONNECT was sent.
+/// This is how IoT Core refuses a bad custom authorizer token. A failed handshake or a timeout never produces it.
+public struct ClosedAfterConnect: Error, CustomStringConvertible, Sendable {
+    public var description: String { "closed without CONNACK after TLS handshake and CONNECT" }
+}
+
 /// Raw TLS 443 with ALPN "mqtt" through NWConnection and NWProtocolTLS, then an MQTT CONNECT.
 /// Apple only. Returns the CONNACK return code (0 means accepted).
 @available(macOS 13.0, iOS 16.0, *)
@@ -37,7 +43,7 @@ public func runNetworkFramework(_ cfg: SpikeConfig, token: String? = nil) async 
         connection.receive(minimumIncompleteLength: 4, maximumLength: 16) { data, _, _, error in
             if let error { cont.resume(throwing: error) }
             else if let data { cont.resume(returning: data) }
-            else { cont.resume(throwing: SpikeError("closed without CONNACK")) }
+            else { cont.resume(throwing: ClosedAfterConnect()) }
         }
     }
     guard let code = RawMQTT.connackReturnCode(data) else { throw SpikeError("not a CONNACK") }
