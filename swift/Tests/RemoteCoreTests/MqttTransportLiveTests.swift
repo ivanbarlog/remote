@@ -1,30 +1,33 @@
 import XCTest
 @testable import RemoteCore
 
-/// Runs against a deployed authorizer. Skipped unless REMOTE_IOT_SPIKE_TOKEN is set.
-/// Optional: REMOTE_IOT_SPIKE_HOST, REMOTE_IOT_SPIKE_AUTHORIZER, REMOTE_IOT_SPIKE_DEVICE.
+/// Runs against the deployed stack. Skipped unless REMOTE_LIVE_AGENT_TOKEN and REMOTE_LIVE_PHONE_TOKEN are set.
+/// Optional: REMOTE_LIVE_HOST, REMOTE_LIVE_AUTHORIZER, REMOTE_LIVE_DEVICE (default mac1).
+/// Client ids must be `<role>-<device>-...` and the agent token may only publish on `out`.
 final class MqttTransportLiveTests: XCTestCase {
     private struct Live {
         var host: String
         var authorizer: String
         var device: String
-        var token: String
+        var agentToken: String
+        var phoneToken: String
     }
 
     private func live() throws -> Live {
         let env = ProcessInfo.processInfo.environment
-        guard let token = env["REMOTE_IOT_SPIKE_TOKEN"], !token.isEmpty else {
-            throw XCTSkip("REMOTE_IOT_SPIKE_TOKEN not set")
+        guard let agentToken = env["REMOTE_LIVE_AGENT_TOKEN"], !agentToken.isEmpty,
+              let phoneToken = env["REMOTE_LIVE_PHONE_TOKEN"], !phoneToken.isEmpty else {
+            throw XCTSkip("REMOTE_LIVE_AGENT_TOKEN and REMOTE_LIVE_PHONE_TOKEN not set")
         }
         return Live(
-            host: env["REMOTE_IOT_SPIKE_HOST"] ?? "a14g35njrk5yfg-ats.iot.eu-central-1.amazonaws.com",
-            authorizer: env["REMOTE_IOT_SPIKE_AUTHORIZER"] ?? "remote-spike-authorizer",
-            device: env["REMOTE_IOT_SPIKE_DEVICE"] ?? "spike-device",
-            token: token)
+            host: env["REMOTE_LIVE_HOST"] ?? "a14g35njrk5yfg-ats.iot.eu-central-1.amazonaws.com",
+            authorizer: env["REMOTE_LIVE_AUTHORIZER"] ?? "remote-authorizer",
+            device: env["REMOTE_LIVE_DEVICE"] ?? "mac1",
+            agentToken: agentToken, phoneToken: phoneToken)
     }
 
-    private func transport(_ live: Live, token: String? = nil) -> MqttTransport {
-        MqttTransport(endpoint: MqttEndpoint(host: live.host, authorizer: live.authorizer, token: { token ?? live.token }))
+    private func transport(_ live: Live, token: String) -> MqttTransport {
+        MqttTransport(endpoint: MqttEndpoint(host: live.host, authorizer: live.authorizer, token: { token }))
     }
 
     private func suffix() -> String { String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)) }
@@ -35,28 +38,63 @@ final class MqttTransportLiveTests: XCTestCase {
         XCTAssertTrue(condition(), message)
     }
 
-    func testPublishAndReceiveThroughIoT() async throws {
+    func testAgentAndPhoneExchangeFramesOnTheirOwnTopics() async throws {
         let live = try live()
-        let client = transport(live)
-        let received = Locked<[Data]>([])
-        client.setOnMessage { _, payload in received.append(payload) }
-        try await client.connect(clientID: "live-\(suffix())", keepAlive: 30)
-        let topic = "remote/\(live.device)/live-\(suffix())/out"
-        try await client.subscribe(topic)
-        let payload = Data([0x02, 0x01, 0x00, 0xFF, 0x80])
-        try await client.publish(topic, payload)
-        await eventually("message echoed") { received.snapshot == [payload] }
-        await client.disconnect()
+        let session = "live-\(suffix())"
+        let agent = transport(live, token: live.agentToken)
+        let phone = transport(live, token: live.phoneToken)
+        let atPhone = Locked<[Data]>([])
+        let atAgent = Locked<[Data]>([])
+        phone.setOnMessage { _, payload in atPhone.append(payload) }
+        agent.setOnMessage { _, payload in atAgent.append(payload) }
+        try await agent.connect(clientID: "agent-\(live.device)-\(suffix())", keepAlive: 30)
+        try await phone.connect(clientID: "phone-\(live.device)-\(suffix())", keepAlive: 30)
+        let out = "remote/\(live.device)/\(session)/out"
+        let input = "remote/\(live.device)/\(session)/in"
+        try await phone.subscribe(out)
+        try await agent.subscribe(input)
+        try await agent.publish(out, Data([0x02, 0x01, 0xFF]))
+        try await phone.publish(input, Data([0x02, 0x01, 0x80]))
+        await eventually("both delivered") { atPhone.snapshot == [Data([0x02, 0x01, 0xFF])] && atAgent.snapshot == [Data([0x02, 0x01, 0x80])] }
+        await agent.disconnect()
+        await phone.disconnect()
     }
 
-    func testBadTokenIsRefused() async throws {
+    func testRolesCannotCrossTheirTopics() async throws {
         let live = try live()
-        let client = transport(live, token: "wrong-token")
-        do {
-            try await client.connect(clientID: "live-\(suffix())", keepAlive: 30)
-            XCTFail("bad token was accepted")
-        } catch {
-            // IoT closes the connection without a CONNACK.
+        let session = "live-\(suffix())"
+        for (name, topic) in [
+            ("the topic the phone publishes on", "remote/\(live.device)/\(session)/in"),
+            ("another device", "remote/other-device/\(session)/out"),
+        ] {
+            // IoT may close the connection after a denial, so each check gets its own.
+            let phone = transport(live, token: live.phoneToken)
+            try await phone.connect(clientID: "phone-\(live.device)-\(suffix())", keepAlive: 30)
+            do {
+                try await phone.subscribe(topic)
+                XCTFail("phone subscribed to \(name)")
+            } catch {
+                // Denied by the policy.
+            }
+            await phone.disconnect()
+        }
+    }
+
+    func testBadTokenAndWrongRoleAreRefused() async throws {
+        let live = try live()
+        for (name, token, clientID) in [
+            ("bad token", "wrong-token", "agent-\(live.device)-\(suffix())"),
+            ("phone token with an agent client id", live.phoneToken, "agent-\(live.device)-\(suffix())"),
+            ("agent token with another device's client id", live.agentToken, "agent-other-\(suffix())"),
+        ] {
+            let client = transport(live, token: token)
+            do {
+                try await client.connect(clientID: clientID, keepAlive: 30)
+                XCTFail("\(name) was accepted")
+                await client.disconnect()
+            } catch {
+                // IoT closes the connection without a CONNACK.
+            }
         }
     }
 
@@ -66,15 +104,15 @@ final class MqttTransportLiveTests: XCTestCase {
         func makeLink(_ role: LinkRole, _ client: MqttTransport) throws -> SessionLink {
             try SessionLink(SessionLinkConfig(
                 transport: client, role: role, deviceID: live.device, sessionID: session,
-                clientIDPrefix: role == .agent ? "agent" : "phone", ackEvery: 4, ackInterval: 0.2,
+                clientIDPrefix: "\(role == .agent ? "agent" : "phone")-\(live.device)", ackEvery: 4, ackInterval: 0.2,
                 session: { config in
                     var config = config
                     config.sleep = { _ in try await Task.sleep(nanoseconds: 200_000_000) }
                     return config
                 }))
         }
-        let agentTransport = transport(live)
-        let phoneTransport = transport(live)
+        let agentTransport = transport(live, token: live.agentToken)
+        let phoneTransport = transport(live, token: live.phoneToken)
         let agent = try makeLink(.agent, agentTransport)
         let phone = try makeLink(.phone, phoneTransport)
         let phoneText = Locked<Data>(Data())

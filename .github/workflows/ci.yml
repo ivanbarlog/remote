@@ -85,5 +85,6 @@ jobs:
         run: swift run --package-path swift/spikes/MqttSpike mqtt-spike
       - name: Run live transport tests (RemoteCore)
         env:
-          REMOTE_IOT_SPIKE_TOKEN: ${{ secrets.REMOTE_IOT_SPIKE_TOKEN }}
+          REMOTE_LIVE_AGENT_TOKEN: ${{ secrets.REMOTE_LIVE_AGENT_TOKEN }}
+          REMOTE_LIVE_PHONE_TOKEN: ${{ secrets.REMOTE_LIVE_PHONE_TOKEN }}
         run: swift test --package-path swift --filter MqttTransportLiveTests

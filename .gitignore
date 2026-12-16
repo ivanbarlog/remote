@@ -8,3 +8,4 @@ node_modules/
 infra/spike/.spike-env
 infra/spike/dist/
 infra/cdk.out/
+infra/.remote-env
