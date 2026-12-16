@@ -133,9 +133,12 @@ final class SessionLinkTests: XCTestCase {
         await agent.link.send(Data("start ".utf8))
         await eventually("first delivered") { phone.sink.text == "start " }
         let id = phone.transport.clientID
+        // Keep the phone offline until every frame is sent, so the buffer really overflows.
+        broker.failNextConnects(1_000_000)
         broker.drop(clientID: id)
         await eventually("phone left") { phone.link.state != .connected }
         for text in ["aaaa", "bbbb", "cccc"] { await agent.link.send(Data(text.utf8)) }
+        broker.failNextConnects(0)
         await eventually("phone back") { phone.link.state == .connected && phone.transport.clientID != id }
         await eventually("lost output reported") { phone.sink.lostCount == 1 }
         await eventually("tail replayed") { phone.sink.text == "start bbbbcccc" }
