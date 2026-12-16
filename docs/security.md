@@ -27,7 +27,7 @@ The BeeSolve realtime packages are built for public, low-sensitivity broadcast. 
 ## Mitigations
 
 1. **Device-pairing authorizer.** A custom authorizer validates a signed device token and returns a policy for exactly one device pair.
-2. **Scoped policy.** `iot:Connect` only on the caller's own client id prefix. `iot:Subscribe` and `iot:Receive` only on `remote/<deviceId>/*`. `iot:Publish` only on `remote/<deviceId>/*`, with the phone allowed on `in` and `ctl` and the agent on `out` and `ctl`.
+2. **Scoped policy.** `iot:Connect` only on the caller's own client id prefix. `iot:Subscribe` and `iot:Receive` only on `remote/<deviceId>/*`. `iot:Publish` only on `remote/<deviceId>/*`, with the phone allowed on `in` and the agent on `out`.
 3. **QR pairing.** The agent shows a QR code with device id, one-time pairing secret, and its static public key. The phone scans it, runs the handshake, and stores the agent key in the Keychain.
 4. **End-to-end encryption.** Noise (XX for first pairing, IK afterwards) provides mutual authentication and forward secrecy. The handshake is built on CryptoKit primitives in the shared `RemoteCore` package. See ADR-004.
 5. **Key rotation.** Session keys rotate on every new session and at a byte or time threshold. Static keys can be re-paired at any time.

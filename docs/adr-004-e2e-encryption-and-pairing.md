@@ -13,7 +13,7 @@ IoT Core sees every payload. A terminal stream contains code, tokens, and shell 
 - Pair by QR code displayed by the agent. It contains device id, a one-time secret, and the agent static public key.
 - Use a Noise handshake: `XX` for first pairing (both sides learn keys), then `IK` for later sessions (phone knows the agent key). Use `Noise_*_25519_ChaChaPoly_SHA256`, because CryptoKit provides Curve25519, ChaChaPoly, SHA-256 and HKDF but not BLAKE2s.
 - Encrypt each frame after the handshake, with the Noise nonce as replay protection.
-- Handshake messages travel on the `ctl` topic.
+- Handshake messages travel on the same per-direction topics as session frames (`in` from the phone, `out` from the agent), as a dedicated frame type. The `ctl` topic is not used (see docs/architecture.md).
 - The handshake is implemented once in `RemoteCore` on top of CryptoKit, so the agent and the iOS app share it. There is no third-party crypto dependency. If a Noise pattern proves too costly to implement, fall back to X25519 key agreement, HKDF, and ChaChaPoly with per-direction counters, using the same pairing flow.
 - The agent keeps an allow list of phone public keys. Both sides keep their private keys in the Keychain (agent: macOS Keychain, phone: iOS Keychain, device only).
 

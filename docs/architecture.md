@@ -12,9 +12,10 @@ Per-session channels:
 
 | Topic | Direction | Content |
 | --- | --- | --- |
-| `remote/<deviceId>/<sessionId>/out` | agent to phone | PTY output |
-| `remote/<deviceId>/<sessionId>/in` | phone to agent | keystrokes, paste |
-| `remote/<deviceId>/<sessionId>/ctl` | both | hello, resize, signal, ack, close |
+| `remote/<deviceId>/<sessionId>/out` | agent to phone | every frame the agent sends: `data`, `hello`, `ack`, `close` |
+| `remote/<deviceId>/<sessionId>/in` | phone to agent | every frame the phone sends: `data`, `hello`, `ack`, `resize`, `signal` |
+
+Each side publishes only on its own topic and subscribes only to the other one, so no client receives its own messages. The `ctl` channel from the first design is not used.
 
 Here `scope` is `remote`, `group` is `<deviceId>`, and the channel is `<sessionId>/<name>`. `Topic` in `RemoteCore` builds and validates these.
 
@@ -39,11 +40,23 @@ IoT Core limits a message to 128 KB. Larger payloads (large pastes, screen dumps
 
 ## Sequence numbers, ack, replay
 
-- Each direction has its own monotonic `seq` on `data` frames.
-- The receiver sends `ack` with the highest contiguous seq, periodically and on idle.
-- The sender keeps a replay buffer (bounded, default 1 MiB) of unacked frames.
-- On reconnect, `hello` carries the last received seq. The sender replays from there. If the buffer no longer covers it, the agent sends a screen snapshot from tmux instead (see ADR-006).
-- Duplicates are dropped by seq.
+Implemented by `ReliableChannel` (no I/O) and `SessionLink` (transport, topics, chunking) in `RemoteCore`.
+
+- Only `data` frames are sequenced. Each direction has its own counter starting at 1. `resize`, `signal` and `close` carry seq 0 and are not replayed. The phone re-sends its size after each `hello`.
+- The receiver sends `ack` (seq = highest contiguous seq received) after every 16 accepted frames and when idle (1 s timer).
+- The sender keeps a replay buffer (bounded, default 1 MiB) of unacked `data` frames. The oldest frames are evicted first.
+- After every connect both sides send `hello`. `lastSeq` is the highest contiguous seq the sender has received. `seq` is the lowest seq the sender can still replay (its next seq when the buffer is empty, 0 means unspecified).
+- On `hello` the receiver trims its buffer through `lastSeq`, answers with its own `hello`, and replays every buffered frame after `lastSeq`. A `hello` carrying the reserved capability `hello-reply` is an answer and is not answered, so peers cannot loop. Both sides send a first `hello` because either may subscribe last and miss the other's.
+- If the peer's `hello.seq` is above our `lastSeq + 1`, the peer evicted frames we missed. We skip ahead to `hello.seq - 1` and report lost output, and the agent should send a screen snapshot from tmux (ADR-006, M6).
+- A frame with a gap (seq above `lastSeq + 1`) is dropped and triggers one `hello` with `hello-reply` as a resync request, until an in-order frame arrives.
+- Duplicates (seq at or below `lastSeq`) are dropped.
+- Frames above 100 KiB are chunked (see Chunking) after encoding, and reassembled before decoding.
+
+Known limits:
+
+- A peer that restarts loses its counters. The other side keeps dropping its frames as duplicates. A restart must start a new session id. Fixing this belongs with tmux resume in M6.
+- MQTT QoS 0 does not report loss. A lost final frame is noticed only when the next frame or a `hello` arrives.
+- `close` is not replayed, so a phone that is offline when the command exits sees the exit only if it reconnects while the agent is still up and the agent resends it. This is not implemented yet.
 
 ## Reconnect state machine
 
@@ -61,7 +74,7 @@ States: `disconnected`, `connecting`, `connected`, `backoff`, `closed`.
 All shared code lives in the Swift package `RemoteCore` (`swift/`), used by the agent and the iOS app.
 
 - `Transport` is a protocol (`connect`, `subscribe`, `publish`, events) with an MQTT implementation (M3) and `FakeBroker`, an in-memory implementation for tests and loopback mode.
-- `SessionMachine` runs the state machine, and seq/ack and replay are added on top in M1 and M2.
+- `SessionMachine` runs the reconnect state machine. `ReliableChannel` adds seq, ack and replay. `SessionLink` combines them with a `Transport`, topics and chunking.
 - Crypto (M4) uses CryptoKit (Curve25519, ChaChaPoly, HKDF) and stores keys in the Keychain on Apple platforms.
 - `AgentKit` (macOS agent only) runs `tmux` with `kiro-cli` on a PTY made by `forkpty` through the `CPty` shim, and exposes read, write, resize.
 - `remote-agent` is the executable that wires them together.

@@ -33,7 +33,7 @@ flowchart LR
     AWS <-->|"MQTT over WSS"| Mac
 ```
 
-Per-session topics: `remote/<deviceId>/<sessionId>/{out,in,ctl}`. Details in [docs/architecture.md](docs/architecture.md).
+Per-session topics: `remote/<deviceId>/<sessionId>/{out,in}`. Details in [docs/architecture.md](docs/architecture.md).
 
 ## Repository layout
 
