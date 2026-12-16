@@ -10,6 +10,8 @@ public protocol PairingClient {
     func offer(code: PairingCode, agentToken: String) async throws
     /// Phone: redeems the offer in `code` once and returns the phone's IoT token.
     func redeem(code: PairingCode, phoneKey: Data) async throws -> String
+    /// Agent: revokes every IoT token issued to `phoneKey`. Returns how many were revoked.
+    func revoke(pairingURL: URL, agentToken: String, phoneKey: Data) async throws -> Int
 }
 
 public enum PairingClientError: Error, Equatable {
@@ -55,8 +57,23 @@ public final class HTTPPairingClient: PairingClient {
         return token
     }
 
+    public func revoke(pairingURL: URL, agentToken: String, phoneKey: Data) async throws -> Int {
+        var request = try makeRequest(base: pairingURL, path: "revoke", body: ["phoneKey": PairingCode.base64url(phoneKey)])
+        request.setValue("Bearer \(agentToken)", forHTTPHeaderField: "Authorization")
+        let data = try await send(request, expect: 200)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], let count = object["revoked"] as? Int else {
+            throw PairingClientError.badResponse
+        }
+        return count
+    }
+
     private func makeRequest(code: PairingCode, path: String, body: [String: String]) throws -> URLRequest {
-        guard let base = code.pairingURL, let url = URL(string: path, relativeTo: base) else { throw PairingClientError.noPairingURL }
+        guard let base = code.pairingURL else { throw PairingClientError.noPairingURL }
+        return try makeRequest(base: base, path: path, body: body)
+    }
+
+    private func makeRequest(base: URL, path: String, body: [String: String]) throws -> URLRequest {
+        guard let url = URL(string: path, relativeTo: base) else { throw PairingClientError.noPairingURL }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

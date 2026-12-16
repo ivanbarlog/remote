@@ -13,6 +13,7 @@
     "@aws-sdk/client-dynamodb": "3.1191.0",
     "@aws-sdk/lib-dynamodb": "3.1191.0",
     "@beesolve/action-tokens": "1.0.1",
+    "@beesolve/dynamo-helpers": "1.0.1",
     "@beesolve/lambda-fetch-api": "2.1.6",
     "aws-cdk-lib": "2.279.0",
     "constructs": "10.8.1",

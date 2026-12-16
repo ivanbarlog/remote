@@ -8,6 +8,7 @@
         "@aws-sdk/client-dynamodb": "3.1191.0",
         "@aws-sdk/lib-dynamodb": "3.1191.0",
         "@beesolve/action-tokens": "1.0.1",
+        "@beesolve/dynamo-helpers": "1.0.1",
         "@beesolve/lambda-fetch-api": "2.1.6",
         "aws-cdk-lib": "2.279.0",
         "constructs": "10.8.1",
@@ -84,6 +85,8 @@
     "@balena/dockerignore": ["@balena/dockerignore@1.0.2", "", {}, "sha512-wMue2Sy4GAVTk6Ic4tJVcnfdau+gx2EnG7S+uAEe+TWJFqE4YoWN4/H8MSLj4eYJKxGg26lZwboEniNiNwZQ6Q=="],
 
     "@beesolve/action-tokens": ["@beesolve/action-tokens@1.0.1", "", { "dependencies": { "@aws-sdk/client-dynamodb": "^3.1178.0", "@aws-sdk/credential-providers": "^3.1178.0", "@aws-sdk/lib-dynamodb": "^3.1178.0", "valibot": "^1.5.0" }, "peerDependencies": { "aws-cdk-lib": "^2.278.0", "constructs": "^10.8.1", "typescript": "^7.0.2" }, "optionalPeers": ["typescript"] }, "sha512-3W/LP60jg9uE9aB/w/RGrO60a7mTGRXeuNtMI6AehvQN9d1dhlvZtBakST7CmwfkeunSws2w1eDjRS2QR2BlTg=="],
+
+    "@beesolve/dynamo-helpers": ["@beesolve/dynamo-helpers@1.0.1", "", { "dependencies": { "@aws-sdk/client-dynamodb": "^3.1178.0", "@aws-sdk/credential-providers": "^3.1178.0", "@aws-sdk/lib-dynamodb": "^3.1178.0", "@beesolve/helpers": "^1.0.1" }, "peerDependencies": { "typescript": "^7.0.2" }, "optionalPeers": ["typescript"] }, "sha512-c2TJe6Cc1uDTlI/sVH8wqFi8DXUftsNIFFnS2qVxp7rIkoerSooYvVk5HLS3wrtpJ5tJ4tnPplst6d4pjTBPTg=="],
 
     "@beesolve/helpers": ["@beesolve/helpers@1.0.1", "", { "dependencies": { "valibot": "^1.5.0" }, "peerDependencies": { "typescript": "^7.0.2" }, "optionalPeers": ["typescript"] }, "sha512-BQrBsowWBzxgz0FHkx7RtPSGjUxtw+g4tUVCvPq3G5X1o7YbHIDAAOj+ijVt+mPoY4mbLbkCa1yhDlr4tGK31g=="],
 

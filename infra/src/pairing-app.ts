@@ -6,12 +6,14 @@ const sha256Hex = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
 
 const offerBody = v.object({ redeemKeyHash: sha256Hex });
 const redeemBody = v.object({ redeemKey: base64url32, phoneKey: base64url32 });
+const revokeBody = v.object({ phoneKey: base64url32 });
 
 /**
  * HTTP surface of the pairing service, as a Fetch API handler:
  *
  * - `POST /offer`  `Authorization: Bearer <agent token>`, `{ redeemKeyHash }` -> 201 `{ deviceId, expiresAt }`
  * - `POST /redeem` `{ redeemKey, phoneKey }` -> 200 `{ deviceId, token }`
+ * - `POST /revoke` `Authorization: Bearer <agent token>`, `{ phoneKey }` -> 200 `{ revoked }`
  *
  * Every failure of `/redeem` is the same 400, so a caller learns nothing about why.
  */
@@ -22,6 +24,7 @@ export function createPairingApp(service: PairingService): (request: Request) =>
     const body = await readJson(request);
     if (path === "/offer") return offer(service, request, body);
     if (path === "/redeem") return redeem(service, body);
+    if (path === "/revoke") return revoke(service, request, body);
     return error(404, "not found");
   };
 }
@@ -43,6 +46,16 @@ async function redeem(service: PairingService, body: unknown): Promise<Response>
   const result = await service.redeem(parsed.output);
   if (result.kind === "invalid") return error(400, "invalid pairing code");
   return Response.json({ deviceId: result.deviceId, token: result.token }, { headers: { "cache-control": "no-store" } });
+}
+
+async function revoke(service: PairingService, request: Request, body: unknown): Promise<Response> {
+  const agentToken = bearer(request);
+  if (agentToken == null) return error(401, "unauthorized");
+  const parsed = v.safeParse(revokeBody, body);
+  if (!parsed.success) return error(400, "bad request");
+  const result = await service.revoke({ agentToken, phoneKey: parsed.output.phoneKey });
+  if (result.kind === "unauthorized") return error(401, "unauthorized");
+  return Response.json({ revoked: result.count });
 }
 
 function bearer(request: Request): string | null {
