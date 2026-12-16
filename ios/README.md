@@ -11,8 +11,20 @@ make ios-build     # builds for the iOS Simulator
 make ios-test      # runs RemoteTests; IOS_SIMULATOR="iPhone 16" picks the simulator
 ```
 
-`Remote.xcodeproj` is generated and not committed. To run on a phone, open it in Xcode and set your team, or set
-`DEVELOPMENT_TEAM` in `project.yml`.
+`Remote.xcodeproj` is generated and not committed. To run on a phone, set `DEVELOPMENT_TEAM` in `project.yml` (setting the
+team in Xcode is lost on the next `make ios-project`). Simulator builds are signed locally without a team, because an unsigned
+app gets no Keychain access.
+
+### Driving the simulator without tapping
+
+Debug builds on the simulator read two launch variables (they do not exist on a device or in a release build):
+
+```
+SIMCTL_CHILD_REMOTE_PAIR_URI='remote://pair?...' xcrun simctl launch booted sk.barlog.remote   # pair and open
+SIMCTL_CHILD_REMOTE_OPEN_DEVICE=mac1 xcrun simctl launch booted sk.barlog.remote              # open a paired Mac
+```
+
+`SIMCTL_CHILD_REMOTE_SESSION` overrides the session id. Take screenshots with `xcrun simctl io booted screenshot out.png`.
 
 ## Use
 

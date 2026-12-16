@@ -49,35 +49,16 @@ struct PairView: View {
 
     private func pair(_ text: String) {
         guard !working else { return }
-        let session = sessionID.trimmingCharacters(in: .whitespaces)
-        guard Topic.isSafeID(session) else {
-            message = "The session id may contain only letters, digits, - and _."
-            return
-        }
-        let code: PairingCode
-        do { code = try PairingCode(uri: text.trimmingCharacters(in: .whitespacesAndNewlines)) } catch {
-            message = "That is not a remote pairing code."
-            return
-        }
-        guard code.pairingURL != nil else {
-            message = "This code has no pairing URL. Start remote-agent pair with --pairing-url."
-            return
-        }
         working = true
         message = nil
         Task {
             defer { working = false }
             do {
-                let key = try PhoneIdentity.load()
-                let token = try await HTTPPairingClient().redeem(code: code, phoneKey: key.publicKey)
-                try store.add(code: code, token: token, sessionID: session)
-                guard let device = store.devices.first(where: { $0.deviceID == code.deviceID }) else { return }
+                let device = try await store.pair(uri: text, sessionID: sessionID.trimmingCharacters(in: .whitespaces))
                 dismiss()
                 onPaired(device)
-            } catch PairingClientError.rejected(400) {
-                message = "The code was already used or has expired. Run remote-agent pair again."
             } catch {
-                message = "Pairing failed: \(error.localizedDescription)"
+                message = error.localizedDescription
             }
         }
     }

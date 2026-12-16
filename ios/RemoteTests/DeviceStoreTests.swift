@@ -61,3 +61,42 @@ final class DeviceStoreTests: XCTestCase {
         XCTAssertEqual(store.devices.first?.sessionID, "main")
     }
 }
+
+private struct FakePairingClient: PairingClient {
+    var result: Result<String, Error>
+    func offer(code: PairingCode, agentToken: String) async throws {}
+    func redeem(code: PairingCode, phoneKey: Data) async throws -> String { try result.get() }
+    func revoke(pairingURL: URL, agentToken: String, phoneKey: Data) async throws -> Int { 0 }
+}
+
+@MainActor
+final class DeviceStorePairTests: XCTestCase {
+    private let uri = PairingCode(
+        host: "h", authorizer: "a", deviceID: "mac1", agentKey: Data(repeating: 1, count: 32),
+        secret: Data(repeating: 2, count: 32), pairingURL: URL(string: "https://pairing.example/")).uri
+
+    func testPairRedeemsAndStores() async throws {
+        let store = DeviceStore(storage: MemoryStorage())
+        let device = try await store.pair(uri: uri, sessionID: "main", client: FakePairingClient(result: .success("tok")), phoneKey: { NoiseKeyPair() })
+        XCTAssertEqual(device.deviceID, "mac1")
+        XCTAssertEqual(store.token(for: device), "tok")
+    }
+
+    func testPairErrors() async {
+        let store = DeviceStore(storage: MemoryStorage())
+        let ok = FakePairingClient(result: .success("tok"))
+        await assertPairing(store, uri: "nope", session: "main", client: ok, throws: .notACode)
+        await assertPairing(store, uri: uri, session: "a/b", client: ok, throws: .badSession)
+        await assertPairing(store, uri: uri, session: "main", client: FakePairingClient(result: .failure(PairingClientError.rejected(400))), throws: .usedOrExpired)
+        XCTAssertTrue(store.devices.isEmpty)
+    }
+
+    private func assertPairing(_ store: DeviceStore, uri: String, session: String, client: PairingClient, throws expected: PairingError) async {
+        do {
+            _ = try await store.pair(uri: uri, sessionID: session, client: client, phoneKey: { NoiseKeyPair() })
+            XCTFail("expected \(expected)")
+        } catch {
+            XCTAssertEqual(error as? PairingError, expected)
+        }
+    }
+}

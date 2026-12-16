@@ -65,7 +65,7 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; u=[x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']]; print(u[0] if u else sys.exit('no iPhone simulator available'))")
           cd ios && xcodegen generate --quiet
           xcodebuild test -project Remote.xcodeproj -scheme Remote -destination "platform=iOS Simulator,id=$UDID" \
-            CODE_SIGNING_ALLOWED=NO -skipPackagePluginValidation | tail -n 80
+            -skipPackagePluginValidation | tail -n 80
           exit "${PIPESTATUS[0]}"
 
   # Live tests against the deployed stack. Needs the repository secrets REMOTE_LIVE_AGENT_TOKEN and

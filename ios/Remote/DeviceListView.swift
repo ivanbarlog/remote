@@ -40,10 +40,31 @@ struct DeviceListView: View {
             .sheet(isPresented: $pairing) {
                 PairView(store: store) { device in path = [device] }
             }
+            .task { await debugAutoPair() }
             .alert("Error", isPresented: .constant(store.lastError != nil), presenting: store.lastError) { _ in
                 Button("OK") { store.lastError = nil }
             } message: { Text($0) }
         }
+    }
+}
+
+extension DeviceListView {
+    /// Simulator debug builds only: pairs with `REMOTE_PAIR_URI` from the launch environment and opens the session,
+    /// so the app can be driven without tapping (`SIMCTL_CHILD_REMOTE_PAIR_URI=... xcrun simctl launch ...`).
+    /// `REMOTE_OPEN_DEVICE` opens an already paired device instead. Neither exists on a device or in a release build.
+    @MainActor
+    func debugAutoPair() async {
+        #if DEBUG && targetEnvironment(simulator)
+        let environment = ProcessInfo.processInfo.environment
+        if let uri = environment["REMOTE_PAIR_URI"], !uri.isEmpty {
+            do { path = [try await store.pair(uri: uri, sessionID: environment["REMOTE_SESSION"] ?? "main")] } catch {
+                store.lastError = "Auto pairing failed: \(error.localizedDescription)"
+            }
+        } else if let id = environment["REMOTE_OPEN_DEVICE"], let device = store.devices.first(where: { $0.deviceID == id }) {
+            if let session = environment["REMOTE_SESSION"] { store.setSession(session, for: id) }
+            path = [store.devices.first(where: { $0.deviceID == device.deviceID }) ?? device]
+        }
+        #endif
     }
 }
 
