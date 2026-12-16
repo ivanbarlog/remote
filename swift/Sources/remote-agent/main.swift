@@ -4,7 +4,8 @@
 //   remote-agent pair    --device-id ID --endpoint HOST --authorizer NAME [--pairing-url URL]
 //                        prints a one-time pairing code; with --pairing-url the phone can redeem its IoT token
 //   remote-agent phones  --device-id ID                                     lists paired phones
-//   remote-agent revoke  --device-id ID --phone FINGERPRINT                 removes a phone
+//   remote-agent revoke  --device-id ID --phone FINGERPRINT [--pairing-url URL]
+//                        removes a phone; with --pairing-url and REMOTE_TOKEN also revokes its IoT tokens
 //   remote-agent run     --device-id ID --session ID --endpoint HOST --authorizer NAME [--port N] [-- command...]
 //   remote-agent --device-id ID --loopback
 //
@@ -99,6 +100,20 @@ case "revoke":
     }
     do { try identity.allowList.revoke(publicKey: match.publicKey) } catch { fail("\(error)") }
     print("revoked \(options.phone). A running agent refuses its next handshake; an open session lasts until it reconnects.")
+    guard !options.pairingURL.isEmpty else {
+        print("Its IoT token stays valid. Pass --pairing-url to revoke it too.")
+        exit(0)
+    }
+    guard let base = URL(string: options.pairingURL.hasSuffix("/") ? options.pairingURL : options.pairingURL + "/"), base.scheme == "https" else {
+        fail("--pairing-url must be an https URL")
+    }
+    guard let agentToken = ProcessInfo.processInfo.environment["REMOTE_TOKEN"], !agentToken.isEmpty else { fail("REMOTE_TOKEN is not set") }
+    do {
+        let count = try await HTTPPairingClient().revoke(pairingURL: base, agentToken: agentToken, phoneKey: match.publicKey)
+        print("revoked \(count) IoT token(s); IoT closes an open connection within 5 minutes.")
+    } catch {
+        fail("phone removed locally, but revoking its IoT token failed: \(error)")
+    }
     exit(0)
 default:
     break
