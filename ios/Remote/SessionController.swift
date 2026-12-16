@@ -1,0 +1,128 @@
+import Foundation
+import Observation
+import RemoteCore
+
+/// One terminal session to a Mac: MQTT transport, Noise encryption and seq/ack replay from RemoteCore.
+///
+/// `suspend()` stops the connection when the app leaves the foreground and `resume()` reconnects on return.
+/// The same `SessionLink` is reused, so output produced in the meantime is replayed from the agent's buffer.
+@MainActor
+@Observable
+final class SessionController {
+    enum Status: Equatable {
+        case idle, connecting, connected, reconnecting
+        case closed(String)
+        case refused(String)
+        case failed(String)
+    }
+
+    private(set) var status: Status = .idle
+    /// Set when output was lost while disconnected (the agent's replay buffer overflowed).
+    private(set) var lostOutput = false
+
+    let device: Device
+    private let link: SessionLink
+    private var task: Task<Void, Never>?
+    private var size: (rows: UInt16, cols: UInt16) = (24, 80)
+    private weak var surface: TerminalSurface?
+    private let onPaired: () -> Void
+
+    init(device: Device, token: String, key: NoiseKeyPair, pairingSecret: Data?, onPaired: @escaping () -> Void) throws {
+        self.device = device
+        self.onPaired = onPaired
+        let transport = MqttTransport(endpoint: MqttEndpoint(host: device.host, authorizer: device.authorizer, token: { token }))
+        let security = SecureChannel(
+            role: .phone, staticKey: key, agentKey: device.agentKey, deviceID: device.deviceID, sessionID: device.sessionID,
+            pairingPayload: pairingSecret ?? Data())
+        link = try SessionLink(SessionLinkConfig(
+            transport: transport, role: .phone, deviceID: device.deviceID, sessionID: device.sessionID,
+            clientIDPrefix: "phone-\(device.deviceID)", security: security))
+        wire()
+    }
+
+    func attach(_ surface: TerminalSurface) {
+        self.surface = surface
+    }
+
+    func resume() {
+        guard task == nil, !isFinal else { return }
+        status = .connecting
+        task = Task { [link] in await link.run() }
+    }
+
+    func suspend() {
+        task?.cancel()
+        task = nil
+        if !isFinal { status = .idle }
+    }
+
+    func send(_ bytes: Data) {
+        Task { [link] in await link.send(bytes) }
+    }
+
+    func resize(rows: Int, cols: Int) {
+        guard rows > 0, cols > 0, rows <= Int(UInt16.max), cols <= Int(UInt16.max) else { return }
+        size = (UInt16(rows), UInt16(cols))
+        sendSize()
+    }
+
+    private var isFinal: Bool {
+        switch status {
+        case .closed, .refused, .failed: return true
+        default: return false
+        }
+    }
+
+    private func sendSize() {
+        var message = Message(kind: .resize)
+        message.rows = size.rows
+        message.cols = size.cols
+        Task { [link] in await link.sendControl(message) }
+    }
+
+    /// SessionLink calls these from its own tasks, so each closure is `@Sendable` (not main-actor isolated) and hops
+    /// to the main actor itself.
+    private func wire() {
+        link.onData = { @Sendable [weak self] bytes in
+            Task { @MainActor in self?.surface?.feed(bytes) }
+        }
+        link.onControl = { @Sendable [weak self] message in
+            guard message.kind == .close else { return }
+            Task { @MainActor in self?.finish(.closed(message.reason)) }
+        }
+        link.onRefused = { @Sendable [weak self] reason in
+            Task { @MainActor in self?.finish(.refused(reason)) }
+        }
+        link.onLostOutput = { @Sendable [weak self] in
+            Task { @MainActor in self?.lostOutput = true }
+        }
+        link.onPeerHello = { @Sendable [weak self] in
+            await self?.peerReady()
+        }
+        link.onState = { @Sendable [weak self] state in
+            Task { @MainActor in self?.apply(state) }
+        }
+    }
+
+    /// The agent answered after a successful handshake: the pairing is done and the session is live.
+    private func peerReady() {
+        onPaired()
+        sendSize()
+    }
+
+    private func apply(_ state: SessionState) {
+        guard !isFinal else { return }
+        switch state {
+        case .connected: status = .connected
+        case .connecting: status = status == .idle ? .connecting : .reconnecting
+        case .backoff, .disconnected: status = .reconnecting
+        case .closed: break
+        }
+    }
+
+    private func finish(_ final: Status) {
+        status = final
+        task?.cancel()
+        task = nil
+    }
+}

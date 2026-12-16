@@ -39,11 +39,12 @@ Per-session topics: `remote/<deviceId>/<sessionId>/{out,in}`. Details in [docs/a
 
 | Path | Purpose |
 | --- | --- |
-| `swift/Sources/RemoteCore` | Shared package: topics, framing, chunking, `Transport` interface and fake broker, reconnect state machine (crypto and MQTT arrive in M3 and M4) |
-| `swift/Sources/AgentKit` | Mac agent internals: PTY, loopback mode |
+| `swift/Sources/RemoteCore` | Shared package: protocol, chunking, topics, reconnect, seq/ack/replay, MQTT transport, Noise encryption, pairing |
+| `swift/Sources/AgentKit` | Mac agent internals: PTY, agent session, identity |
 | `swift/Sources/CPty` | C shim for `forkpty` and window size |
-| `swift/Sources/remote-agent` | Mac CLI entry point |
-| `swift/ios` | iOS app notes (the app is added in M5 on top of `RemoteCore`) |
+| `swift/Sources/remote-agent` | Mac agent CLI (`pair`, `run`, `phones`, `revoke`) |
+| `swift/Sources/remote-client` | CLI test client that plays the phone |
+| `ios/` | iOS app (SwiftUI, SwiftTerm), see [ios/README.md](ios/README.md) |
 | `testdata/protocol.json` | Protocol spec (frames, chunks, topics) checked by the Swift tests, usable to verify other implementations |
 | `infra/` | CDK stack and pairing authorizer (TypeScript, Bun) |
 | `docs/` | Architecture, security, milestones, ADRs |
@@ -53,6 +54,7 @@ Per-session topics: `remote/<deviceId>/<sessionId>/{out,in}`. Details in [docs/a
 ```
 make build   # swift build, infra typecheck
 make test    # swift test, bun test
+make ios-build  # iOS app for the simulator (needs Xcode)
 ```
 
 Requires Swift 5.9 or later (macOS for the agent, iOS for the app; the package is Apple-only) and Bun. Swift and infra targets are optional if the toolchain is missing.
