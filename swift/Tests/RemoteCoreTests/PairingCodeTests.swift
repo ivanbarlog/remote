@@ -60,5 +60,18 @@ final class PairingCodeTests: XCTestCase {
         try store.delete()
         XCTAssertNotEqual(try store.loadOrCreate().publicKey, first.publicKey)
     }
+
+    func testKeychainItemWriteReadReplaceDelete() throws {
+        let item = KeychainItem(service: "sk.barlog.remote.tests", account: "item-\(UUID().uuidString)")
+        defer { try? item.delete() }
+        do { try item.write(Data("one".utf8)) } catch KeyStoreError.keychain(let status) {
+            throw XCTSkip("keychain unavailable in this environment (\(status))")
+        }
+        XCTAssertEqual(try item.read(), Data("one".utf8))
+        try item.write(Data("two".utf8))
+        XCTAssertEqual(try item.read(), Data("two".utf8))
+        try item.delete()
+        XCTAssertNil(try item.read())
+    }
     #endif
 }
