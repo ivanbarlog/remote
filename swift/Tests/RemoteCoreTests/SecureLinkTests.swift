@@ -106,7 +106,7 @@ final class SecureLinkTests: XCTestCase {
         let broker = FakeBroker()
         let relay = try await Relay(broker: broker)
         let allow = try AllowList(store: MemoryAllowListStore())
-        let secret = allow.makeOffer()
+        let secret = try allow.makeOffer()
         let rig = try start(broker: broker, phoneKey: NoiseKeyPair(), payload: secret, allow: allow)
 
         await eventually("connected") { rig.agent.state == .connected && rig.phone.state == .connected }
@@ -142,7 +142,7 @@ final class SecureLinkTests: XCTestCase {
 
     func testPairingSecretWorksOnce() throws {
         let allow = try AllowList(store: MemoryAllowListStore())
-        let secret = allow.makeOffer()
+        let secret = try allow.makeOffer()
         XCTAssertTrue(allow.authorize(phoneKey: Data(repeating: 1, count: 32), payload: secret))
         XCTAssertFalse(allow.authorize(phoneKey: Data(repeating: 2, count: 32), payload: secret))
         XCTAssertTrue(allow.authorize(phoneKey: Data(repeating: 1, count: 32), payload: Data()), "already paired")
@@ -151,7 +151,7 @@ final class SecureLinkTests: XCTestCase {
     func testPairingOfferExpires() throws {
         let clock = TestBox(Date(timeIntervalSince1970: 1000))
         let allow = try AllowList(store: MemoryAllowListStore(), now: { clock.value })
-        let secret = allow.makeOffer()
+        let secret = try allow.makeOffer()
         clock.set(Date(timeIntervalSince1970: 1000 + AllowList.offerLifetime + 1))
         XCTAssertFalse(allow.authorize(phoneKey: Data(repeating: 1, count: 32), payload: secret))
     }
@@ -160,7 +160,7 @@ final class SecureLinkTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("allow-\(UUID().uuidString)/phones.json")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let first = try AllowList(store: FileAllowListStore(url: url))
-        XCTAssertTrue(first.authorize(phoneKey: Data(repeating: 7, count: 32), payload: first.makeOffer(), label: "iPhone"))
+        XCTAssertTrue(first.authorize(phoneKey: Data(repeating: 7, count: 32), payload: try first.makeOffer(), label: "iPhone"))
         let second = try AllowList(store: FileAllowListStore(url: url))
         XCTAssertEqual(second.list.map(\.label), ["iPhone"])
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -170,7 +170,7 @@ final class SecureLinkTests: XCTestCase {
     func testReconnectDoesFreshHandshakeAndReplaysExactlyOnce() async throws {
         let broker = FakeBroker()
         let allow = try AllowList(store: MemoryAllowListStore())
-        let rig = try start(broker: broker, phoneKey: NoiseKeyPair(), payload: allow.makeOffer(), allow: allow)
+        let rig = try start(broker: broker, phoneKey: NoiseKeyPair(), payload: try allow.makeOffer(), allow: allow)
         await eventually("connected") { rig.agent.state == .connected && rig.phone.state == .connected }
         await rig.agent.send(Data("one ".utf8))
         await eventually("first") { rig.phoneText.value == "one " }
@@ -190,7 +190,7 @@ final class SecureLinkTests: XCTestCase {
         let allow = try AllowList(store: MemoryAllowListStore())
         let phoneKey = NoiseKeyPair()
         let refused = Strings()
-        let rig = try start(broker: broker, phoneKey: phoneKey, payload: allow.makeOffer(), allow: allow, onRefused: { refused.append($0) })
+        let rig = try start(broker: broker, phoneKey: phoneKey, payload: try allow.makeOffer(), allow: allow, onRefused: { refused.append($0) })
         let closed = Strings()
         rig.phone.onControl = { if $0.kind == .close { closed.append($0.reason) } }
         allow.onRevoke = { key in Task { await rig.agent.dropPeer(key) } }
@@ -212,10 +212,37 @@ final class SecureLinkTests: XCTestCase {
         await stop(rig)
     }
 
+    func testAgentRestartIsFollowedByAnIdlePhone() async throws {
+        let broker = FakeBroker()
+        let allow = try AllowList(store: MemoryAllowListStore())
+        let rig = try start(broker: broker, phoneKey: NoiseKeyPair(), payload: try allow.makeOffer(), allow: allow)
+        let restarted = Strings()
+        rig.phone.onPeerRestarted = { restarted.append("yes") }
+        await eventually("connected") { rig.agent.state == .connected && rig.phone.state == .connected }
+        await rig.agent.send(Data("old agent ".utf8))
+        await eventually("first") { rig.phoneText.value == "old agent " }
+
+        rig.agentTask.cancel()
+        await rig.agentTask.value // the agent process is gone; the phone stays connected and idle
+
+        let newText = Text()
+        let (newAgent, _) = try makeLink(.agent, broker: broker, security: makeSecurity(.agent, key: agentKey, allow: allow), text: newText)
+        let newTask = Task { await newAgent.run() }
+        await eventually("new agent connected") { newAgent.state == .connected }
+        await newAgent.send(Data("new agent".utf8))
+        await eventually("phone follows the new agent") { rig.phoneText.value == "old agent new agent" }
+        XCTAssertEqual(restarted.value, ["yes"])
+        await rig.phone.send(Data("typed".utf8))
+        await eventually("input reaches the new agent") { newText.value == "typed" }
+
+        newTask.cancel(); rig.phoneTask.cancel()
+        await newTask.value; await rig.phoneTask.value
+    }
+
     func testPlaintextFramesAreIgnoredWhenEncryptionIsOn() async throws {
         let broker = FakeBroker()
         let allow = try AllowList(store: MemoryAllowListStore())
-        let rig = try start(broker: broker, phoneKey: NoiseKeyPair(), payload: allow.makeOffer(), allow: allow)
+        let rig = try start(broker: broker, phoneKey: NoiseKeyPair(), payload: try allow.makeOffer(), allow: allow)
         await eventually("connected") { rig.agent.state == .connected && rig.phone.state == .connected }
         let attacker = broker.makeClient()
         try await attacker.connect(clientID: "attacker", keepAlive: 30)
@@ -230,12 +257,33 @@ final class SecureLinkTests: XCTestCase {
 }
 
 final class AllowListSharingTests: XCTestCase {
+    func testOfferFromAnotherInstanceIsAcceptedOnce() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("allow-\(UUID().uuidString)/phones.json")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let running = try AllowList(store: FileAllowListStore(url: url)) // the agent serving the session
+        let pairCommand = try AllowList(store: FileAllowListStore(url: url)) // `remote-agent pair`
+        let secret = try pairCommand.makeOffer()
+        XCTAssertTrue(running.authorize(phoneKey: Data(repeating: 5, count: 32), payload: secret))
+        XCTAssertFalse(running.authorize(phoneKey: Data(repeating: 6, count: 32), payload: secret), "single use")
+        XCTAssertEqual(pairCommand.list.count, 1, "the pairing is visible to the other instance")
+    }
+
+    func testOldAllowListFileStillLoads() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("allow-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let old = #"[{"label":"phone","pairedAt":"2026-01-01T00:00:00Z","publicKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}]"#
+        try Data(old.utf8).write(to: url)
+        let list = try AllowList(store: FileAllowListStore(url: url))
+        XCTAssertEqual(list.list.map(\.label), ["phone"])
+        XCTAssertTrue(list.authorize(phoneKey: Data(repeating: 1, count: 32), payload: Data()))
+    }
+
     func testRevokeFromAnotherInstanceAppliesToTheNextHandshake() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("allow-\(UUID().uuidString)/phones.json")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let running = try AllowList(store: FileAllowListStore(url: url))
         let phone = Data(repeating: 9, count: 32)
-        XCTAssertTrue(running.authorize(phoneKey: phone, payload: running.makeOffer()))
+        XCTAssertTrue(running.authorize(phoneKey: phone, payload: try running.makeOffer()))
         let cli = try AllowList(store: FileAllowListStore(url: url))
         XCTAssertTrue(try cli.revoke(publicKey: phone))
         XCTAssertFalse(running.authorize(phoneKey: phone, payload: Data()))

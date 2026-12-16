@@ -17,7 +17,7 @@ public struct AgentIdentity {
         return AgentIdentity(key: try store.loadOrCreate(), allowList: allow, stateDirectory: directory)
     }
 
-    static func stateDirectory(_ environment: [String: String]) -> URL {
+    public static func stateDirectory(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         if let custom = environment["REMOTE_STATE_DIR"], !custom.isEmpty { return URL(fileURLWithPath: custom) }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".config")

@@ -8,9 +8,16 @@ import Foundation
 /// `hello` carries the receiver's highest contiguous seq in `lastSeq` and the lowest seq the sender can
 /// still replay in `seq` (0 means unspecified). A hello with the reserved capability `hello-reply` is
 /// itself an answer and is never answered, so two peers cannot loop.
+///
+/// Every channel has a random epoch, sent as the capability `epoch=<hex>`. A peer that restarts gets a new epoch.
+/// When the peer's epoch changes, the receive counter starts over and unacked outgoing frames are renumbered from 1,
+/// so both sides continue with the new peer instead of dropping its frames as duplicates. A hello also names the
+/// peer epoch it answers (`peer=<hex>`). Its numbers, and later acks, apply only once the peer names our epoch.
 public final class ReliableChannel {
     public static let replyCap = "hello-reply"
     public static let defaultReplayLimit = 1024 * 1024
+    static let epochPrefix = "epoch="
+    static let peerPrefix = "peer="
 
     public struct Received {
         /// Payloads of `data` frames accepted in order.
@@ -22,6 +29,8 @@ public final class ReliableChannel {
         /// True when the peer could not replay everything we missed. Output was lost and the
         /// application should request a snapshot.
         public var lostOutput = false
+        /// True when the peer restarted (its epoch changed). Its earlier state is gone.
+        public var peerRestarted = false
         /// True when the frame was a `hello` from the peer. The peer is subscribed and listening.
         public var peerHello = false
     }
@@ -30,6 +39,10 @@ public final class ReliableChannel {
     private let replayLimit: Int
     private let ackEvery: Int
     private let caps: [String]
+    public let epoch: String
+    private var peerEpoch: String?
+    /// The peer has acknowledged our epoch, so its acks refer to our current numbering.
+    private var peerKnowsUs = false
 
     private var nextSeq: UInt64 = 1
     private var buffer: [Message] = []
@@ -47,6 +60,7 @@ public final class ReliableChannel {
         self.replayLimit = replayLimit
         self.ackEvery = max(1, ackEvery)
         self.caps = caps
+        epoch = String(UInt64.random(in: .min ... .max), radix: 16)
     }
 
     public var lastReceivedSeq: UInt64 { lock.lock(); defer { lock.unlock() }; return lastReceived }
@@ -90,7 +104,7 @@ public final class ReliableChannel {
         switch message.kind {
         case .data: receiveData(message, into: &result)
         case .hello: receiveHello(message, into: &result)
-        case .ack: trim(through: message.seq)
+        case .ack: if peerKnowsUs { trim(through: min(message.seq, nextSeq - 1)) }
         case .resize, .signal, .close: result.control.append(message)
         case .handshake, .sealed: break // handled by the security layer before this point
         }
@@ -118,14 +132,53 @@ public final class ReliableChannel {
 
     private func receiveHello(_ message: Message, into result: inout Received) {
         result.peerHello = true
-        trim(through: min(message.lastSeq, nextSeq - 1))
-        if message.seq > lastReceived + 1 {
-            lastReceived = message.seq - 1
-            result.lostOutput = true
+        let epoch = capValue(message, ReliableChannel.epochPrefix)
+        var learnedEpoch = false
+        if let epoch {
+            if let known = peerEpoch, known != epoch {
+                restartWithNewPeer()
+                result.peerRestarted = true
+            }
+            learnedEpoch = peerEpoch != epoch
+            peerEpoch = epoch
+        }
+        // A hello's numbers are about our seqs only if it names our epoch. A hello built before the peer saw us (for
+        // example right after we restarted) still describes the previous process and must not touch our counters.
+        // Peers without epochs (none are deployed) are trusted as before.
+        let current = epoch == nil || capValue(message, ReliableChannel.peerPrefix) == self.epoch
+        if current {
+            peerKnowsUs = true
+            trim(through: min(message.lastSeq, nextSeq - 1))
+            if message.seq > lastReceived + 1 {
+                lastReceived = message.seq - 1
+                result.lostOutput = true
+            }
         }
         resyncPending = false
-        if !message.caps.contains(ReliableChannel.replyCap) { result.outgoing.append(hello(reply: true)) }
+        let isReply = message.caps.contains(ReliableChannel.replyCap)
+        if !isReply {
+            result.outgoing.append(hello(reply: true))
+        } else if learnedEpoch || !current {
+            // We learned the peer from its reply (our first hello did not reach it, or it predates our epoch), so it
+            // does not know that we know it yet. One more hello fixes that; its answer is a reply, which ends it.
+            result.outgoing.append(hello(reply: false))
+        }
         result.outgoing.append(contentsOf: buffer)
+    }
+
+    private func capValue(_ message: Message, _ prefix: String) -> String? {
+        message.caps.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    }
+
+    /// The peer is a new process. Nothing it received from us before counts, and it has sent us nothing yet.
+    private func restartWithNewPeer() {
+        lastReceived = 0
+        lastAcked = 0
+        peerKnowsUs = false
+        unackedCount = 0
+        resyncPending = false
+        for index in buffer.indices { buffer[index].seq = UInt64(index + 1) }
+        nextSeq = UInt64(buffer.count + 1)
     }
 
     private func hello(reply: Bool) -> Message {
@@ -133,7 +186,9 @@ public final class ReliableChannel {
         message.version = Message.version
         message.lastSeq = lastReceived
         message.seq = buffer.first?.seq ?? nextSeq
-        message.caps = reply ? caps + [ReliableChannel.replyCap] : caps
+        var announced = caps + [ReliableChannel.epochPrefix + epoch]
+        if let peerEpoch { announced.append(ReliableChannel.peerPrefix + peerEpoch) }
+        message.caps = reply ? announced + [ReliableChannel.replyCap] : announced
         return message
     }
 

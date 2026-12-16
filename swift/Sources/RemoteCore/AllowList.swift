@@ -1,6 +1,5 @@
-import Foundation
-
 import CryptoKit
+import Foundation
 
 /// A paired phone, identified by its Noise static public key.
 public struct PairedPhone: Codable, Equatable {
@@ -15,39 +14,58 @@ public struct PairedPhone: Codable, Equatable {
     }
 }
 
+/// An unused pairing secret, stored only as its SHA-256.
+public struct PairingOffer: Codable, Equatable {
+    public var digest: Data
+    public var expiresAt: Date
+}
+
+/// Everything the allow list persists. Shared between processes: `remote-agent pair` adds offers that a running
+/// agent then accepts.
+public struct AllowListState: Codable, Equatable {
+    public var phones: [PairedPhone] = []
+    public var offers: [PairingOffer] = []
+
+    public init(phones: [PairedPhone] = [], offers: [PairingOffer] = []) {
+        self.phones = phones
+        self.offers = offers
+    }
+}
+
 /// Persists the allow list. The agent uses a file, tests use memory.
 public protocol AllowListStore {
-    func load() throws -> [PairedPhone]
-    func save(_ phones: [PairedPhone]) throws
+    func load() throws -> AllowListState
+    func save(_ state: AllowListState) throws
 }
 
 public final class MemoryAllowListStore: AllowListStore {
-    private var phones: [PairedPhone] = []
+    private var state = AllowListState()
     public init() {}
-    public func load() throws -> [PairedPhone] { phones }
-    public func save(_ phones: [PairedPhone]) throws { self.phones = phones }
+    public func load() throws -> AllowListState { state }
+    public func save(_ state: AllowListState) throws { self.state = state }
 }
 
-/// JSON file readable only by the owner.
+/// JSON file readable only by the owner. Files from before offers were stored (a bare array of phones) still load.
 public final class FileAllowListStore: AllowListStore {
     private let url: URL
     public init(url: URL) { self.url = url }
 
-    public func load() throws -> [PairedPhone] {
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+    public func load() throws -> AllowListState {
+        guard let data = FileManager.default.contents(atPath: url.path) else { return AllowListState() }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode([PairedPhone].self, from: Data(contentsOf: url))
+        if let state = try? decoder.decode(AllowListState.self, from: data) { return state }
+        return AllowListState(phones: try decoder.decode([PairedPhone].self, from: data))
     }
 
-    public func save(_ phones: [PairedPhone]) throws {
+    public func save(_ state: AllowListState) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let temporary = url.appendingPathExtension("tmp")
-        FileManager.default.createFile(atPath: temporary.path, contents: try encoder.encode(phones), attributes: [.posixPermissions: 0o600])
+        FileManager.default.createFile(atPath: temporary.path, contents: try encoder.encode(state), attributes: [.posixPermissions: 0o600])
         _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
     }
 }
@@ -55,8 +73,8 @@ public final class FileAllowListStore: AllowListStore {
 /// The agent's list of phones that may open a session, and the one-time pairing offers that add to it.
 ///
 /// A phone that is already listed needs no secret. An unknown phone must present an unexpired offer, which is used up
-/// by the first phone that presents it. Removing a phone takes effect on its next handshake, and `onRevoke` lets the
-/// running session drop it at once, independent of IoT policy caching.
+/// by the first phone that presents it. The state is reread before every decision, so `pair` and `revoke` from another
+/// process apply to the next handshake. `onRevoke` lets the running session drop a phone at once.
 public final class AllowList {
     public static let offerLifetime: TimeInterval = 300
 
@@ -66,41 +84,44 @@ public final class AllowList {
     private let store: AllowListStore
     private let now: () -> Date
     private let lock = NSLock()
-    private var phones: [PairedPhone]
-    private var offers: [Data: Date] = [:] // SHA-256 of the secret to its expiry
+    private var state: AllowListState
 
     public init(store: AllowListStore, now: @escaping () -> Date = Date.init) throws {
         self.store = store
         self.now = now
-        phones = try store.load()
+        state = try store.load()
     }
 
-    public var list: [PairedPhone] { lock.lock(); defer { lock.unlock() }; return phones }
+    public var list: [PairedPhone] {
+        lock.lock(); defer { lock.unlock() }
+        reload()
+        return state.phones
+    }
 
-    /// Creates a one-time secret for the QR code. It is valid for `offerLifetime` seconds.
-    public func makeOffer() -> Data {
+    /// Creates a one-time secret for the QR code, valid for `offerLifetime` seconds. Only its hash is stored.
+    public func makeOffer() throws -> Data {
         // The default generator is cryptographically secure on Apple platforms.
         let secret = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
         lock.lock(); defer { lock.unlock() }
+        reload()
         pruneOffers()
-        offers[Self.digest(secret)] = now().addingTimeInterval(AllowList.offerLifetime)
+        state.offers.append(PairingOffer(digest: Self.digest(secret), expiresAt: now().addingTimeInterval(AllowList.offerLifetime)))
+        try store.save(state)
         return secret
     }
 
     /// The `PhoneAuthorizer` for `SecureChannel`.
-    /// Reloads the stored list first, so a `revoke` from another process applies to the next handshake.
     public func authorize(phoneKey: Data, payload: Data, label: String = "phone") -> Bool {
-        let stored = try? store.load()
-        lock.lock()
-        if let stored { phones = stored }
-        if phones.contains(where: { $0.publicKey == phoneKey }) { lock.unlock(); return true }
+        lock.lock(); defer { lock.unlock() }
+        reload()
+        if state.phones.contains(where: { $0.publicKey == phoneKey }) { return true }
         pruneOffers()
-        guard !payload.isEmpty, offers.removeValue(forKey: Self.digest(payload)) != nil else { lock.unlock(); return false }
-        phones.append(PairedPhone(publicKey: phoneKey, label: label, pairedAt: now()))
-        let snapshot = phones
-        lock.unlock()
+        let digest = Self.digest(payload)
+        guard !payload.isEmpty, let index = state.offers.firstIndex(where: { $0.digest == digest }) else { return false }
+        state.offers.remove(at: index)
+        state.phones.append(PairedPhone(publicKey: phoneKey, label: label, pairedAt: now()))
         // If saving fails the pairing still works until restart. The agent logs this at its call site.
-        try? store.save(snapshot)
+        try? store.save(state)
         return true
     }
 
@@ -108,18 +129,22 @@ public final class AllowList {
     @discardableResult
     public func revoke(publicKey: Data) throws -> Bool {
         lock.lock()
-        guard phones.contains(where: { $0.publicKey == publicKey }) else { lock.unlock(); return false }
-        phones.removeAll { $0.publicKey == publicKey }
-        let snapshot = phones
+        reload()
+        guard state.phones.contains(where: { $0.publicKey == publicKey }) else { lock.unlock(); return false }
+        state.phones.removeAll { $0.publicKey == publicKey }
+        do { try store.save(state) } catch { lock.unlock(); throw error }
         lock.unlock()
-        try store.save(snapshot)
         onRevoke?(publicKey)
         return true
     }
 
+    private func reload() {
+        if let stored = try? store.load() { state = stored }
+    }
+
     private func pruneOffers() {
         let cutoff = now()
-        offers = offers.filter { $0.value > cutoff }
+        state.offers.removeAll { $0.expiresAt <= cutoff }
     }
 
     private static func digest(_ secret: Data) -> Data { Data(SHA256.hash(data: secret)) }

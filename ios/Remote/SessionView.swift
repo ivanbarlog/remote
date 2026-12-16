@@ -70,7 +70,7 @@ private struct StatusBar: View {
     }
 
     private var text: String? {
-        if lostOutput, status == .connected { return "Some output was lost while disconnected" }
+        if lostOutput, status == .connected { return "Reconnected after a long gap, screen redrawn" }
         switch status {
         case .connected, .idle: return nil
         case .connecting: return "Connecting…"

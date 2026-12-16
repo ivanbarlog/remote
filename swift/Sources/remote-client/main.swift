@@ -141,7 +141,10 @@ link.onRefused = { reason in
     exit(2)
 }
 link.onLostOutput = {
-    FileHandle.standardError.write(Data("\r\nremote-client: output was lost while disconnected\r\n".utf8))
+    // The agent's replay buffer overflowed. Ask it to repaint the whole screen (tmux refresh-client).
+    var redraw = Message(kind: .signal)
+    redraw.signal = "REDRAW"
+    Task { await link.sendControl(redraw) }
 }
 
 signal(SIGWINCH, SIG_IGN)

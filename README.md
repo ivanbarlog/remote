@@ -59,6 +59,30 @@ make ios-build  # iOS app for the simulator (needs Xcode)
 
 Requires Swift 5.9 or later (macOS for the agent, iOS for the app; the package is Apple-only) and Bun. Swift and infra targets are optional if the toolchain is missing.
 
+## Running the agent on your Mac
+
+Needs tmux (`brew install tmux`) so sessions outlive the agent. Build a release binary and keep it somewhere stable:
+
+```
+swift build -c release --package-path swift
+cp swift/.build/release/remote-agent ~/.local/bin/
+
+# Once: settings, and the agent token (from infra: bun run issue-token ... --role agent) into the Keychain.
+remote-agent login --device-id mac1 --endpoint <iot endpoint> --authorizer remote-authorizer --pairing-url <PairingUrl>
+
+# Keep a session alive while you are logged in (launchd). Default command: your login shell.
+remote-agent service install --device-id mac1 --session main -- kiro-cli
+
+# Pair a phone: prints a code valid for 5 minutes; the running service accepts it.
+remote-agent pair --device-id mac1
+```
+
+The service logs to `~/Library/Logs/remote-agent/` (connection state and errors, never terminal content). The session
+is a tmux session: `tmux -S "$HOME/Library/Application Support/remote/tmux.sock" attach -t remote-main` shows it on the
+Mac. Stopping or restarting the agent leaves it running; `exit` in the session ends it. macOS asks once whether
+`remote-agent` may read its Keychain item after each new build: choose Always Allow. `remote-agent --help` lists all
+commands.
+
 ## Security model (summary)
 
 - The agent and phone pair once by scanning a QR code shown by the agent. The QR carries a device id, a pairing secret, and the agent's public key.
