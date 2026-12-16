@@ -115,4 +115,40 @@ final class ReliableChannelTests: XCTestCase {
         resize.cols = 20
         XCTAssertEqual(channel.receive(resize).control, [resize])
     }
+
+    func testHelloAnnouncesEpoch() {
+        let channel = ReliableChannel()
+        XCTAssertTrue(channel.makeHello().caps.contains("epoch=\(channel.epoch)"))
+        XCTAssertNotEqual(ReliableChannel().epoch, channel.epoch)
+    }
+
+    func testRestartedPeerIsFollowedInsteadOfIgnored() {
+        let phone = ReliableChannel()
+        let oldAgent = ReliableChannel()
+        _ = phone.receive(oldAgent.makeHello())
+        for text in ["a", "b", "c"] { XCTAssertEqual(phone.receive(oldAgent.send(Data(text.utf8))).payloads.count, 1) }
+        _ = phone.send(Data("typed-1".utf8))
+        _ = phone.send(Data("typed-2".utf8))
+
+        let newAgent = ReliableChannel()
+        let result = phone.receive(newAgent.makeHello())
+        XCTAssertTrue(result.peerRestarted)
+        XCTAssertEqual(phone.lastReceivedSeq, 0)
+        XCTAssertEqual(result.outgoing.filter { $0.kind == .data }.map(\.seq), [1, 2], "unacked input renumbered for the new agent")
+        XCTAssertEqual(phone.receive(newAgent.send(Data("fresh".utf8))).payloads, [Data("fresh".utf8)], "seq 1 is not a duplicate")
+        for frame in result.outgoing where frame.kind == .data {
+            XCTAssertEqual(newAgent.receive(frame).payloads.count, 1)
+        }
+        XCTAssertEqual(phone.send(Data("next".utf8)).seq, 3)
+    }
+
+    func testSameEpochReconnectKeepsCounters() {
+        let phone = ReliableChannel()
+        let agent = ReliableChannel()
+        _ = phone.receive(agent.makeHello())
+        _ = phone.receive(agent.send(Data("a".utf8)))
+        let again = phone.receive(agent.makeHello())
+        XCTAssertFalse(again.peerRestarted)
+        XCTAssertEqual(phone.lastReceivedSeq, 1)
+    }
 }

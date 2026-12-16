@@ -3,6 +3,8 @@
 bun = "1.4.5"
 # Generates ios/Remote.xcodeproj from ios/project.yml.
 xcodegen = "2.49.1"
+# Runtime dependency of remote-agent (ADR-006), pinned here for development and tests.
+tmux = "3.8a"
 
 [env]
 AWS_PROFILE = "kiro-sandbox"

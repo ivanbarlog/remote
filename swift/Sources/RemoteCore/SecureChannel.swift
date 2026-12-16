@@ -179,7 +179,12 @@ public final class SecureChannel {
     }
 
     private func phoneReceive(_ frame: Message) -> Output {
-        if frame.data.isEmpty { return Output(frames: [], event: .needHandshake) }
+        if frame.data.isEmpty {
+            // A handshake in flight answers the request already. Starting another would make the agent's reply to the
+            // first one unreadable (the two cross), so only a phone with a session or no handshake starts over.
+            if session == nil, handshake != nil { return Output() }
+            return Output(frames: [], event: .needHandshake)
+        }
         guard session == nil, let current = handshake,
               (try? current.readMessage(frame.data)) != nil,
               let cipher = try? current.finish(), let agentKey

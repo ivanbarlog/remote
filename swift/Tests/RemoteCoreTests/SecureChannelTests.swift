@@ -128,7 +128,16 @@ final class SecureChannelTests: XCTestCase {
         XCTAssertNil(phone.handshakeRetry())
         clock.set(Date(timeIntervalSince1970: 1003))
         XCTAssertEqual(phone.handshakeRetry()?.kind, .handshake)
-        XCTAssertEqual(phone.receive(Message(kind: .handshake)).event, .needHandshake)
+        XCTAssertEqual(phone.receive(Message(kind: .handshake)).event, .none, "a handshake is already in flight")
+    }
+
+    func testRequestToHandshakeWhileOneIsInFlightDoesNotCross() throws {
+        let p = pair()
+        let first = try p.phone.beginHandshake()
+        XCTAssertEqual(p.phone.receive(Message(kind: .handshake)).event, .none)
+        let reply = p.agent.receive(first)
+        XCTAssertEqual(p.phone.receive(try XCTUnwrap(reply.frames.first)).event, .established)
+        XCTAssertEqual(p.phone.receive(Message(kind: .handshake)).event, .needHandshake, "an established phone follows a restarted agent")
     }
 
     func testRevokeDropsSessionOnlyForThatPhone() throws {

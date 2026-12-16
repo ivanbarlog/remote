@@ -62,6 +62,9 @@ public final class SessionLink {
     public var onLostOutput: (() -> Void)?
     /// Called for every `hello` from the peer, so the peer is known to be subscribed. The phone sends its size here.
     public var onPeerHello: (() async -> Void)?
+    /// Called when the peer restarted (new process). The phone's terminal may now show stale content until the
+    /// agent redraws.
+    public var onPeerRestarted: (() -> Void)?
     /// Called when the agent refuses the phone (for example after revocation). The reason is not authenticated.
     public var onRefused: ((String) -> Void)?
     /// Called after each successful connect and subscribe, before `hello` is sent.
@@ -183,6 +186,9 @@ public final class SessionLink {
             await publish(first, plain: true)
         } else if security.isEstablished {
             await publish(channel.makeHello())
+        } else if let ask = security.needHandshakeFrame() {
+            // A new agent process: a phone that is still connected to the old one handshakes again.
+            await publish(ask, plain: true)
         }
     }
 
@@ -242,6 +248,7 @@ public final class SessionLink {
         let received = channel.receive(message)
         for bytes in received.payloads { onData?(bytes) }
         for control in received.control { onControl?(control) }
+        if received.peerRestarted { onPeerRestarted?() }
         if received.lostOutput { onLostOutput?() }
         for outgoing in received.outgoing { await publish(outgoing) }
         if received.peerHello { await onPeerHello?() }

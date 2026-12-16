@@ -212,6 +212,33 @@ final class SecureLinkTests: XCTestCase {
         await stop(rig)
     }
 
+    func testAgentRestartIsFollowedByAnIdlePhone() async throws {
+        let broker = FakeBroker()
+        let allow = try AllowList(store: MemoryAllowListStore())
+        let rig = try start(broker: broker, phoneKey: NoiseKeyPair(), payload: allow.makeOffer(), allow: allow)
+        let restarted = Strings()
+        rig.phone.onPeerRestarted = { restarted.append("yes") }
+        await eventually("connected") { rig.agent.state == .connected && rig.phone.state == .connected }
+        await rig.agent.send(Data("old agent ".utf8))
+        await eventually("first") { rig.phoneText.value == "old agent " }
+
+        rig.agentTask.cancel()
+        await rig.agentTask.value // the agent process is gone; the phone stays connected and idle
+
+        let newText = Text()
+        let (newAgent, _) = try makeLink(.agent, broker: broker, security: makeSecurity(.agent, key: agentKey, allow: allow), text: newText)
+        let newTask = Task { await newAgent.run() }
+        await eventually("new agent connected") { newAgent.state == .connected }
+        await newAgent.send(Data("new agent".utf8))
+        await eventually("phone follows the new agent") { rig.phoneText.value == "old agent new agent" }
+        XCTAssertEqual(restarted.value, ["yes"])
+        await rig.phone.send(Data("typed".utf8))
+        await eventually("input reaches the new agent") { newText.value == "typed" }
+
+        newTask.cancel(); rig.phoneTask.cancel()
+        await newTask.value; await rig.phoneTask.value
+    }
+
     func testPlaintextFramesAreIgnoredWhenEncryptionIsOn() async throws {
         let broker = FakeBroker()
         let allow = try AllowList(store: MemoryAllowListStore())
