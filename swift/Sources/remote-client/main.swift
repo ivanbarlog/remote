@@ -1,7 +1,9 @@
 // remote-client is the CLI test client: it attaches the local terminal to a remote-agent session.
 //
-//   REMOTE_TOKEN=... remote-client --pair 'remote://pair?...' --session ID     first time: pairs and stores the agent key
-//   REMOTE_TOKEN=... remote-client --device-id ID --session ID                   later: uses the stored pairing
+//   remote-client --pair 'remote://pair?...' --session ID     first time: pairs, redeems and stores an IoT token
+//   remote-client --device-id ID --session ID                   later: uses the stored pairing and token
+//
+// REMOTE_TOKEN overrides the stored token. A code without a pairing URL needs REMOTE_TOKEN.
 //
 // The client's key and pairings live in $REMOTE_CLIENT_DIR (default ~/.config/remote-client), mode 0600.
 // Stdin is put in raw mode, so Ctrl-C goes to the remote command. Exit with the remote command or Ctrl-].
@@ -76,7 +78,19 @@ if authorizer.isEmpty { authorizer = pairing.authorizer }
 guard Topic.isSafeID(sessionID) else { fail("--session is required") }
 let clientKey: NoiseKeyPair
 do { clientKey = try FileKeyStore(url: stateDirectory.appendingPathComponent("client.key")).loadOrCreate() } catch { fail("\(error)") }
-guard let token = ProcessInfo.processInfo.environment["REMOTE_TOKEN"], !token.isEmpty else { fail("REMOTE_TOKEN is not set") }
+
+let tokenFile = stateDirectory.appendingPathComponent("\(deviceID).token")
+var token = ProcessInfo.processInfo.environment["REMOTE_TOKEN"] ?? ""
+if token.isEmpty, !pairURI.isEmpty, pairing.pairingURL != nil {
+    do {
+        token = try await HTTPPairingClient().redeem(code: pairing, phoneKey: clientKey.publicKey)
+        FileManager.default.createFile(atPath: tokenFile.path, contents: Data(token.utf8), attributes: [.posixPermissions: 0o600])
+    } catch {
+        fail("cannot redeem the pairing code: \(error)")
+    }
+}
+if token.isEmpty, let saved = FileManager.default.contents(atPath: tokenFile.path) { token = String(decoding: saved, as: UTF8.self) }
+guard !token.isEmpty else { fail("no IoT token: set REMOTE_TOKEN or pair with a code that has a pairing URL") }
 
 var original = termios()
 let interactive = isatty(STDIN_FILENO) == 1
@@ -158,4 +172,6 @@ Task.detached {
     }
 }
 
-dispatchMain()
+// Top-level code is async (it awaits the redeem), so it cannot call dispatchMain(). Suspend forever instead.
+// The main queue keeps running on the main executor, and every exit path calls exit().
+await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }

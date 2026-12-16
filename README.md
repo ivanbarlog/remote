@@ -76,6 +76,7 @@ M0 scaffold, M0.5 Swift MQTT spike, M1 protocol and chunking, M2 PTY loopback, M
 - [ADR-004 E2E encryption and pairing](docs/adr-004-e2e-encryption-and-pairing.md)
 - [ADR-005 iOS terminal renderer](docs/adr-005-ios-terminal-renderer.md)
 - [ADR-006 Persistence via tmux](docs/adr-006-persistence-via-tmux.md)
+- [ADR-007 Pairing transport](docs/adr-007-pairing-transport.md)
 
 ## Non-goals
 

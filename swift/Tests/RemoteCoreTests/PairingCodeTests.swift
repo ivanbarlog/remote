@@ -10,6 +10,23 @@ final class PairingCodeTests: XCTestCase {
         XCTAssertEqual(try PairingCode(uri: code.uri), code)
     }
 
+    func testPairingURLRoundTripsAndMustBeHTTPS() throws {
+        let url = URL(string: "https://abc.lambda-url.eu-central-1.on.aws/")!
+        let code = PairingCode(host: "h", authorizer: "a", deviceID: "d", agentKey: Data(count: 32), secret: Data(count: 32), pairingURL: url)
+        XCTAssertEqual(try PairingCode(uri: code.uri).pairingURL, url)
+        let plain = code.uri.replacingOccurrences(of: "https", with: "http")
+        XCTAssertThrowsError(try PairingCode(uri: plain))
+    }
+
+    func testRedeemKeyIsDerivedAndHashedLikeTheServer() {
+        let secret = Data(repeating: 0x42, count: 32)
+        let key = PairingKeys.redeemKey(secret: secret)
+        XCTAssertEqual(key.count, 43)
+        XCTAssertNotEqual(key, PairingCode.base64url(secret), "the service must never see the Noise secret")
+        XCTAssertEqual(PairingKeys.redeemKeyHash(secret: secret).count, 64)
+        XCTAssertNotEqual(PairingKeys.redeemKey(secret: Data(repeating: 0x43, count: 32)), key)
+    }
+
     func testRejectsMalformed() {
         let good = PairingCode(host: "h", authorizer: "a", deviceID: "d", agentKey: Data(count: 32), secret: Data(count: 32)).uri
         for bad in [

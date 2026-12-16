@@ -42,13 +42,22 @@ describe("RemoteStack", () => {
     });
   });
 
-  test("the function can read the table but not write it", () => {
-    const policies = template.findResources("AWS::IAM::Policy");
-    const actions = Object.values(policies).flatMap((policy) =>
+  test("the authorizer can read the tokens table but not write it", () => {
+    const authorizerRole = Object.entries(template.findResources("AWS::IAM::Role")).find(([id]) => id.startsWith("AuthorizerFunction"));
+    expect(authorizerRole).toBeDefined();
+    const policies = Object.values(template.findResources("AWS::IAM::Policy")).filter((policy) =>
+      JSON.stringify(policy.Properties.Roles).includes(authorizerRole?.[0] ?? "none"),
+    );
+    const actions = policies.flatMap((policy) =>
       (policy.Properties.PolicyDocument.Statement as Array<{ Action: string | string[] }>).flatMap((statement) => statement.Action),
     );
     expect(actions).toContain("dynamodb:GetItem");
     expect(actions).not.toContain("dynamodb:PutItem");
     expect(actions).not.toContain("dynamodb:*");
+  });
+
+  test("pairing is a public Function URL with no IAM auth", () => {
+    template.hasResourceProperties("AWS::Lambda::Url", { AuthType: "NONE" });
+    template.hasOutput("PairingUrl", {});
   });
 });

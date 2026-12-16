@@ -1,7 +1,8 @@
 // remote-agent runs the Mac side of remote: a command on a PTY, reachable through AWS IoT Core,
 // end-to-end encrypted with Noise IK. The token is read from REMOTE_TOKEN, never from arguments.
 //
-//   remote-agent pair    --device-id ID --endpoint HOST --authorizer NAME   prints a one-time pairing code
+//   remote-agent pair    --device-id ID --endpoint HOST --authorizer NAME [--pairing-url URL]
+//                        prints a one-time pairing code; with --pairing-url the phone can redeem its IoT token
 //   remote-agent phones  --device-id ID                                     lists paired phones
 //   remote-agent revoke  --device-id ID --phone FINGERPRINT                 removes a phone
 //   remote-agent run     --device-id ID --session ID --endpoint HOST --authorizer NAME [--port N] [-- command...]
@@ -30,6 +31,7 @@ struct Options {
     var endpoint = ""
     var authorizer = ""
     var phone = ""
+    var pairingURL = ""
     var port = 443
     var loopback = false
     var program: [String] = []
@@ -57,6 +59,7 @@ func parse(_ arguments: [String]) -> Options {
         case "--endpoint": options.endpoint = value()
         case "--authorizer": options.authorizer = value()
         case "--phone": options.phone = value()
+        case "--pairing-url": options.pairingURL = value()
         case "--port":
             guard let parsed = Int(value()), (1...65535).contains(parsed) else { fail("--port must be 1-65535") }
             options.port = parsed
@@ -106,9 +109,18 @@ guard Topic.isSafeID(options.sessionID) else { fail("--session is required and m
 guard let token = ProcessInfo.processInfo.environment["REMOTE_TOKEN"], !token.isEmpty else { fail("REMOTE_TOKEN is not set") }
 
 if options.command == "pair" {
+    var pairingURL: URL?
+    if !options.pairingURL.isEmpty {
+        let raw = options.pairingURL.hasSuffix("/") ? options.pairingURL : options.pairingURL + "/"
+        guard let url = URL(string: raw), url.scheme == "https" else { fail("--pairing-url must be an https URL") }
+        pairingURL = url
+    }
     let code = PairingCode(
         host: options.endpoint, authorizer: options.authorizer, deviceID: options.deviceID,
-        agentKey: identity.key.publicKey, secret: identity.allowList.makeOffer())
+        agentKey: identity.key.publicKey, secret: identity.allowList.makeOffer(), pairingURL: pairingURL)
+    if pairingURL != nil {
+        do { try await HTTPPairingClient().offer(code: code, agentToken: token) } catch { fail("cannot register the pairing offer: \(error)") }
+    }
     // Written unbuffered so the code appears at once when stdout is a file or a pipe.
     FileHandle.standardOutput.write(Data("Pairing code (valid for \(Int(AllowList.offerLifetime / 60)) minutes, one use):\n\(code.uri)\n".utf8))
 }
