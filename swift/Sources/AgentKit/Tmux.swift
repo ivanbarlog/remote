@@ -11,12 +11,23 @@ public struct Tmux {
     public let configFile: URL
     public let socket: URL
 
-    /// Finds tmux on `PATH`, then in the usual Homebrew and mise locations. launchd starts the agent without the
-    /// user's shell `PATH`, so the service records the absolute path at install time.
+    /// Finds tmux on `PATH`, then in the usual Homebrew locations. launchd starts the agent without the user's shell
+    /// `PATH`, so the service records the absolute path at install time. Version-manager shims (mise, asdf) are
+    /// skipped: they pick the version from the current directory and fail under launchd.
     public static func find(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
         let path = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        let candidates = path + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
-        return candidates.map { $0 + "/tmux" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+        let directories = path.filter { !$0.contains("/shims") } + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+        let found = directories.map { $0 + "/tmux" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+        return found ?? miseInstall(home: environment["HOME"] ?? NSHomeDirectory())
+    }
+
+    /// The newest tmux installed by mise. The binary itself, not the shim, so it works from any directory.
+    static func miseInstall(home: String) -> String? {
+        let root = URL(fileURLWithPath: home).appendingPathComponent(".local/share/mise/installs/tmux")
+        let versions = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        return versions.sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+            .map { root.appendingPathComponent($0).appendingPathComponent("tmux").path }
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     /// Writes the config next to the agent state. It applies when the tmux server starts.
@@ -47,6 +58,14 @@ public struct Tmux {
         [executable, "-S", socket.path, "-f", configFile.path, "new-session", "-A", "-s", Tmux.sessionName(sessionID)] + program
     }
 
+    /// Creates the session detached if it does not exist, so tmux's own errors can be read and logged (an attached
+    /// client prints them on the PTY instead). Returns tmux's message on failure.
+    public func ensureSession(sessionID: String, program: [String]) -> String? {
+        if hasSession(sessionID) { return nil }
+        let (status, output) = capture(["-f", configFile.path, "new-session", "-d", "-s", Tmux.sessionName(sessionID)] + program)
+        return status == 0 ? nil : "tmux exited with \(status): \(output.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
     /// Repaints the tmux client attached on `terminal` (the agent's PTY), which resends the whole screen.
     public func redraw(terminal: String) {
         run(["refresh-client", "-t", terminal])
@@ -63,6 +82,19 @@ public struct Tmux {
     /// Stops this socket's tmux server and every session on it. For tests.
     public func killServer() {
         run(["kill-server"])
+    }
+
+    private func capture(_ arguments: [String]) -> (Int32, String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["-S", socket.path] + arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return (-1, "\(error)") }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data.prefix(500), as: UTF8.self))
     }
 
     @discardableResult

@@ -29,6 +29,9 @@ public struct SessionConfig {
     public var onState: ((SessionState) -> Void)?
     /// Called after each successful connect. Subscribe here. A thrown error counts as a failed attempt.
     public var onConnected: ((_ clientID: String) async throws -> Void)?
+    /// Called with the error of each failed attempt, for logging. A refused token shows up as the transport's
+    /// connection-closed error, because IoT sends no CONNACK.
+    public var onAttemptFailed: ((Error) -> Void)?
 
     public init(
         transport: Transport,
@@ -141,6 +144,7 @@ public final class SessionMachine {
             try await cfg.transport.connect(clientID: id, keepAlive: cfg.keepAlive)
             try await cfg.onConnected?(id)
         } catch {
+            cfg.onAttemptFailed?(error)
             await cfg.transport.disconnect()
             return nil
         }
