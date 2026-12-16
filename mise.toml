@@ -1,6 +1,8 @@
+# Swift comes from Xcode (the dependencies need Swift tools 6.4+), so it is not pinned here.
 [tools]
-swift = "6.1"
 bun = "1.4.5"
+# Generates ios/Remote.xcodeproj from ios/project.yml.
+xcodegen = "2.49.1"
 
 [env]
 AWS_PROFILE = "kiro-sandbox"
