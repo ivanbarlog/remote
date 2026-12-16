@@ -72,8 +72,6 @@ public final class SessionLink {
     private let channel: ReliableChannel
     private let sendTopic: String
     private let receiveTopic: String
-    private let inbox: AsyncStream<Data>
-    private let inboxContinuation: AsyncStream<Data>.Continuation
     private let lock = NSLock()
     private var currentState: SessionState = .disconnected
     private var transportUp = false
@@ -90,14 +88,17 @@ public final class SessionLink {
             channel: Topic.sessionChannel(sessionID: config.sessionID, name: "in"))
         sendTopic = config.role == .agent ? outTopic : inTopic
         receiveTopic = config.role == .agent ? inTopic : outTopic
-        (inbox, inboxContinuation) = AsyncStream<Data>.makeStream()
     }
 
     public var state: SessionState { lock.lock(); defer { lock.unlock() }; return currentState }
     public var unackedBytes: Int { channel.unackedBytes }
 
-    /// Runs until the task is cancelled.
+    /// Runs until the task is cancelled. It can run again afterwards (the app does this when it returns from the
+    /// background), and the replay buffer carries over. Each run has its own inbox, because cancelling the
+    /// iteration of an `AsyncStream` terminates it.
     public func run() async {
+        let (inbox, inboxContinuation) = AsyncStream<Data>.makeStream()
+        defer { inboxContinuation.finish() }
         config.transport.setOnMessage { [inboxContinuation, receiveTopic] topic, payload in
             if topic == receiveTopic { inboxContinuation.yield(payload) }
         }

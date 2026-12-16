@@ -146,4 +146,23 @@ final class SessionLinkTests: XCTestCase {
         await eventually("stream resumes") { phone.sink.text == "start bbbbcccc after" }
         await agent.stop(); await phone.stop()
     }
+
+    func testLinkCanStopAndRunAgainWithReplay() async throws {
+        let broker = FakeBroker()
+        let (agent, phone) = try await connectedPair(broker)
+        await agent.link.send(Data("one ".utf8))
+        await eventually("first") { phone.sink.text == "one " }
+
+        await phone.stop() // the app went to the background
+        await eventually("phone gone") { !phone.transport.isConnected }
+        await agent.link.send(Data("two ".utf8))
+        await phone.link.send(Data("queued".utf8))
+
+        phone.start() // back in the foreground, same link
+        await eventually("reconnected") { phone.link.state == .connected }
+        await eventually("replayed both ways") { phone.sink.text == "one two " && agent.sink.text == "queued" }
+        await agent.link.send(Data("three".utf8))
+        await eventually("live again") { phone.sink.text == "one two three" }
+        await agent.stop(); await phone.stop()
+    }
 }
