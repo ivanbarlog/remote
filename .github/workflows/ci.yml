@@ -56,35 +56,17 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" | tail -n 80
           exit "${PIPESTATUS[0]}"
 
-  # Live AWS IoT check. Runs only on manual dispatch or push to main. The live step needs the
-  # spike token secret and fails without it. AWS access uses GitHub OIDC when the AWS_ROLE_ARN variable is set.
+  # Live tests against the deployed stack. Needs the repository secrets REMOTE_LIVE_AGENT_TOKEN and
+  # REMOTE_LIVE_PHONE_TOKEN (issued with `bun run issue-token` in infra/). No AWS credentials are used.
   live-iot:
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: macos-latest
-    permissions:
-      id-token: write
-      contents: read
-    env:
-      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
     steps:
       - uses: actions/checkout@v7
-      - name: Configure AWS credentials (OIDC)
-        if: ${{ env.AWS_ROLE_ARN != '' }}
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: eu-central-1
-      - name: Check AWS identity and authorizer
-        if: ${{ env.AWS_ROLE_ARN != '' }}
-        run: |
-          aws sts get-caller-identity
-          aws iot describe-authorizer --authorizer-name remote-spike-authorizer --query 'authorizerDescription.status'
-      - name: Run live spike (fails if the secret is missing, so a skipped check is never green)
-        env:
-          REMOTE_IOT_SPIKE_TOKEN: ${{ secrets.REMOTE_IOT_SPIKE_TOKEN }}
-        run: swift run --package-path swift/spikes/MqttSpike mqtt-spike
-      - name: Run live transport tests (RemoteCore)
+      - name: Run live transport tests (fails if a secret is missing, so a skipped check is never green)
         env:
           REMOTE_LIVE_AGENT_TOKEN: ${{ secrets.REMOTE_LIVE_AGENT_TOKEN }}
           REMOTE_LIVE_PHONE_TOKEN: ${{ secrets.REMOTE_LIVE_PHONE_TOKEN }}
-        run: swift test --package-path swift --filter MqttTransportLiveTests
+        run: |
+          test -n "$REMOTE_LIVE_AGENT_TOKEN" && test -n "$REMOTE_LIVE_PHONE_TOKEN"
+          swift test --package-path swift --filter MqttTransportLiveTests
