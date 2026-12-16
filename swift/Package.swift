@@ -14,10 +14,15 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/swift-server-community/mqtt-nio.git", exact: "2.13.0"),
+        // CryptoKit on Apple platforms. swift-crypto provides the same API on Linux.
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.3.0"),
     ],
     targets: [
         // Shared by the agent and the iOS app: protocol, topics, chunking, session state machine, transport interface.
-        .target(name: "RemoteCore", dependencies: [.product(name: "MQTTNIO", package: "mqtt-nio")]),
+        .target(name: "RemoteCore", dependencies: [
+            .product(name: "MQTTNIO", package: "mqtt-nio"),
+            .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+        ]),
         // Thin C shim for forkpty and TIOCSWINSZ, which Swift cannot call directly.
         .target(
             name: "CPty",
