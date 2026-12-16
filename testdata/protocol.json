@@ -103,6 +103,26 @@
         "type": "close",
         "seq": 0
       }
+    },
+    {
+      "name": "handshake_msg",
+      "hex": "0700abcd01",
+      "json": {
+        "v": 1,
+        "type": "handshake",
+        "seq": 0,
+        "data": "q80B"
+      }
+    },
+    {
+      "name": "sealed_frame",
+      "hex": "08000000000000000007deadbeef",
+      "json": {
+        "v": 1,
+        "type": "sealed",
+        "seq": 0,
+        "data": "AAAAAAAAAAferb7v"
+      }
     }
   ],
   "topics": {

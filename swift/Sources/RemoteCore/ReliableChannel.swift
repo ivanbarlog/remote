@@ -92,6 +92,7 @@ public final class ReliableChannel {
         case .hello: receiveHello(message, into: &result)
         case .ack: trim(through: message.seq)
         case .resize, .signal, .close: result.control.append(message)
+        case .handshake, .sealed: break // handled by the security layer before this point
         }
         return result
     }
