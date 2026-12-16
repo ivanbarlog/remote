@@ -98,3 +98,49 @@ public final class FileKeyStore: KeyStore {
         return fresh
     }
 }
+
+/// One generic-password Keychain item holding arbitrary bytes, this device only, never synced.
+public struct KeychainItem {
+    public let service: String
+    public let account: String
+
+    public init(service: String = "sk.barlog.remote", account: String) {
+        self.service = service
+        self.account = account
+    }
+
+    public func read() throws -> Data? {
+        var query = baseQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeyStoreError.keychain(status) }
+        return result as? Data
+    }
+
+    /// Replaces the item.
+    public func write(_ data: Data) throws {
+        try delete()
+        var item = baseQuery()
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw KeyStoreError.keychain(status) }
+    }
+
+    public func delete() throws {
+        let status = SecItemDelete(baseQuery() as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeyStoreError.keychain(status) }
+    }
+
+    private func baseQuery() -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false,
+        ]
+    }
+}
