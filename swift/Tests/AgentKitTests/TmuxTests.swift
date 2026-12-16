@@ -75,6 +75,15 @@ final class TmuxTests: XCTestCase {
         await phone.send(Data("echo again-$MARK\n".utf8))
         await eventually("same shell, same variable") { screen.text.contains("again-kept-across-restart") }
 
+        // The phone's viewport size reaches the program inside tmux.
+        var resize = Message(kind: .resize)
+        resize.rows = 40
+        resize.cols = 100
+        await phone.sendControl(resize)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        await phone.send(Data("echo size-$(stty size | tr ' ' x)\n".utf8))
+        await eventually("resize applied inside tmux") { screen.text.contains("size-40x100") }
+
         await phone.send(Data("exit\n".utf8))
         let status = await agentTask.value
         XCTAssertEqual(status, 0, "exiting the shell ends the session")
