@@ -11,6 +11,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      # tmux (pinned in mise.toml) so the agent-restart test runs instead of skipping.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: tmux
       - run: swift build --package-path swift
       - run: swift test --package-path swift
 

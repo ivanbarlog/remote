@@ -52,11 +52,16 @@ Implemented by `ReliableChannel` (no I/O) and `SessionLink` (transport, topics, 
 - If the peer's `hello.seq` is above our `lastSeq + 1`, the peer evicted frames we missed. We skip ahead to `hello.seq - 1` and report lost output, and the agent should send a screen snapshot from tmux (ADR-006, M6).
 - A frame with a gap (seq above `lastSeq + 1`) is dropped and triggers one `hello` with `hello-reply` as a resync request, until an in-order frame arrives.
 - Duplicates (seq at or below `lastSeq`) are dropped.
+- Each side has a random epoch, sent in `hello` as `epoch=<hex>`, plus `peer=<hex>` for the peer epoch it has seen.
+  When the peer's epoch changes (it restarted), the receive counter starts over and unacked outgoing frames are
+  renumbered from 1, so input typed during an agent restart still arrives. A hello's numbers, and acks, apply only once
+  the peer names our current epoch, because a hello built before the peer saw us describes the previous process.
+- A freshly started agent sends an empty `handshake` frame, so a phone still connected to the old agent handshakes
+  again at once. A phone ignores that request while its own handshake is in flight, so the two cannot cross.
 - Frames above 100 KiB are chunked (see Chunking) after encoding, and reassembled before decoding.
 
 Known limits:
 
-- A peer that restarts loses its counters. The other side keeps dropping its frames as duplicates. A restart must start a new session id. Fixing this belongs with tmux resume in M6.
 - MQTT QoS 0 does not report loss. A lost final frame is noticed only when the next frame or a `hello` arrives.
 - `close` is not replayed, so a phone that is offline when the command exits sees the exit only if it reconnects while the agent is still up and the agent resends it. This is not implemented yet.
 
