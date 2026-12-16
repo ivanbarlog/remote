@@ -11,11 +11,7 @@ import CPty
 import Foundation
 import RemoteCore
 
-#if canImport(Darwin)
 import Darwin
-#else
-import Glibc
-#endif
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("remote-client: \(message)\n".utf8))

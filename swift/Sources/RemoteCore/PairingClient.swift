@@ -1,14 +1,7 @@
 import Foundation
 
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 /// Talks to the pairing service. `HTTPPairingClient` uses the Lambda Function URL. An MQTT implementation can
 /// replace it without touching callers (docs/adr-007-pairing-transport.md).

@@ -1,10 +1,6 @@
 import Foundation
 
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
 /// A paired phone, identified by its Noise static public key.
 public struct PairedPhone: Codable, Equatable {
@@ -83,7 +79,7 @@ public final class AllowList {
 
     /// Creates a one-time secret for the QR code. It is valid for `offerLifetime` seconds.
     public func makeOffer() -> Data {
-        // The default generator is cryptographically secure on Apple platforms and Linux.
+        // The default generator is cryptographically secure on Apple platforms.
         let secret = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
         lock.lock(); defer { lock.unlock() }
         pruneOffers()

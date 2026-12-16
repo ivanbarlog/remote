@@ -21,7 +21,7 @@ IoT Core sees every payload. A terminal stream contains code, tokens, and shell 
 - Handshake messages travel on the same per-direction topics as session frames (`in` from the phone, `out` from the agent), as a dedicated frame type. The `ctl` topic is not used (see docs/architecture.md).
 - The handshake is implemented once in `RemoteCore` on top of CryptoKit, so the agent and the iOS app share it. There is no third-party crypto dependency. If a Noise pattern proves too costly to implement, fall back to X25519 key agreement, HKDF, and ChaChaPoly with per-direction counters, using the same pairing flow.
 - The agent keeps an allow list of phone public keys (`AllowList`, a 0600 JSON file). Removing a phone ends its running session at once (`SessionLink.dropPeer`) and refuses its next handshake.
-- Both sides keep their private keys in the Keychain as this-device-only, non-synchronizable items (`KeychainKeyStore`). On iOS the item requires user presence (Face ID, Touch ID or passcode). Linux and the CLI test client use a 0600 file.
+- Both sides keep their private keys in the Keychain as this-device-only, non-synchronizable items (`KeychainKeyStore`). On iOS the item requires user presence (Face ID, Touch ID or passcode). The CLI test client uses a 0600 file.
 
 ### Not yet implemented
 

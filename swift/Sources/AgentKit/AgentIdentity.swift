@@ -2,7 +2,7 @@ import Foundation
 import RemoteCore
 
 /// Where the agent keeps its key and allow list: the macOS Keychain and `~/Library/Application Support/remote`
-/// (or `$REMOTE_STATE_DIR`). On Linux the key is a 0600 file in the same directory.
+/// (or `$REMOTE_STATE_DIR`). `REMOTE_KEY_FILE=1` keeps the key in a 0600 file there instead, for tests.
 public struct AgentIdentity {
     public let key: NoiseKeyPair
     public let allowList: AllowList
@@ -10,13 +10,9 @@ public struct AgentIdentity {
 
     public static func load(deviceID: String, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> AgentIdentity {
         let directory = stateDirectory(environment)
-        #if canImport(Security)
         let store: KeyStore = environment["REMOTE_KEY_FILE"] == "1"
             ? FileKeyStore(url: directory.appendingPathComponent("\(deviceID).key"))
             : KeychainKeyStore(account: "agent-\(deviceID)")
-        #else
-        let store: KeyStore = FileKeyStore(url: directory.appendingPathComponent("\(deviceID).key"))
-        #endif
         let allow = try AllowList(store: FileAllowListStore(url: directory.appendingPathComponent("\(deviceID)-phones.json")))
         return AgentIdentity(key: try store.loadOrCreate(), allowList: allow, stateDirectory: directory)
     }

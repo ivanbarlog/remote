@@ -17,7 +17,7 @@ The app depends on SwiftTerm only through a small `TerminalSurface` adapter so t
 ## Consequences
 
 - Fast path to a working app with Swift Package Manager.
-- The emulator core builds on Linux, so some tests can run in CI here.
+- The emulator core can be unit tested on macOS without a simulator.
 - SwiftTerm has fewer GPU-level optimizations than Ghostty, which is fine at phone scale.
 - A later swap costs only the adapter.
 
