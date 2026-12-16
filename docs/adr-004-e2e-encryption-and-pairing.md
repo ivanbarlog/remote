@@ -25,7 +25,7 @@ IoT Core sees every payload. A terminal stream contains code, tokens, and shell 
 
 ### Not yet implemented
 
-- The phone still needs the IoT token out of band. The plan is that the pairing secret also redeems, through `@beesolve/action-tokens`, a phone token in the `Tokens` table.
+- Revoking a phone in the agent does not yet revoke its IoT token in the `Tokens` table (see ADR-007).
 - Rekeying within a long connection. Each reconnect rekeys, and IoT disconnects after at most 1 hour, which bounds the key lifetime.
 
 ## Consequences
