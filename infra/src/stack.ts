@@ -1,8 +1,9 @@
+import { ActionTokens } from "@beesolve/action-tokens/cdk";
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
 import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
 import { CfnAuthorizer } from "aws-cdk-lib/aws-iot";
-import { Architecture, Runtime } from "aws-cdk-lib/aws-lambda";
-import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
+import { Architecture, FunctionUrlAuthType, Runtime } from "aws-cdk-lib/aws-lambda";
+import { NodejsFunction, OutputFormat } from "aws-cdk-lib/aws-lambda-nodejs";
 import { ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
 import type { Construct } from "constructs";
@@ -13,6 +14,9 @@ export const authorizerName = "remote-authorizer";
  * Clients connect directly to the IoT data endpoint and select this authorizer by name in the MQTT
  * username. There is no CloudFront distribution and no account-wide default authorizer.
  * Tokens live in the `tokens` table as SHA-256 hashes (see scripts/issue-token.ts).
+ *
+ * Pairing runs on a public Lambda Function URL (`/offer`, `/redeem`). Offers are one-time action tokens.
+ * docs/adr-007-pairing-transport.md describes moving it onto IoT instead.
  */
 export class RemoteStack extends Stack {
   readonly tokens: Table;
@@ -55,6 +59,33 @@ export class RemoteStack extends Stack {
       sourceArn: authorizer.attrArn,
     });
 
+    const offers = new ActionTokens(this, "PairingOffers", {
+      removalPolicy: RemovalPolicy.DESTROY,
+      deletionProtection: false,
+      pointInTimeRecoveryEnabled: false,
+    });
+
+    const pairingLogs = new LogGroup(this, "PairingLogs", {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    const pairing = new NodejsFunction(this, "PairingFunction", {
+      entry: new URL("./pairing-handler.ts", import.meta.url).pathname,
+      runtime: Runtime.NODEJS_22_X,
+      architecture: Architecture.ARM_64,
+      memorySize: 256,
+      timeout: Duration.seconds(10),
+      logGroup: pairingLogs,
+      environment: { TABLE_NAME: this.tokens.tableName },
+      bundling: { minify: true, target: "node22", format: OutputFormat.ESM, mainFields: ["module", "main"] },
+    });
+    offers.grantAccess(pairing);
+    this.tokens.grantReadWriteData(pairing);
+    // Public on purpose: a phone that is not paired yet has no credential. Every request needs either an agent
+    // token or a 256-bit one-time redeem key.
+    const pairingUrl = pairing.addFunctionUrl({ authType: FunctionUrlAuthType.NONE });
+
+    new CfnOutput(this, "PairingUrl", { value: pairingUrl.url });
     new CfnOutput(this, "AuthorizerName", { value: authorizerName });
     new CfnOutput(this, "TokensTable", { value: this.tokens.tableName });
   }

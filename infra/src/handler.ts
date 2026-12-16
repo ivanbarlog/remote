@@ -1,22 +1,14 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { createAuthorizer, type PairingLookup } from "./authorizer";
-import { hashToken } from "./token";
+import { tokensTable } from "./credentials";
 
 const tableName = process.env["TABLE_NAME"] ?? "";
 const region = process.env["AWS_REGION"] ?? "";
 const account = process.env["ACCOUNT_ID"] ?? "";
 const documents = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
-const lookup: PairingLookup = async (token) => {
-  const result = await documents.send(new GetCommand({ TableName: tableName, Key: { tokenHash: hashToken(token) } }));
-  const item = result.Item;
-  if (item == null) return null;
-  const { deviceId, role } = item;
-  if (typeof deviceId !== "string" || (role !== "agent" && role !== "phone")) return null;
-  if (typeof item["revokedAt"] === "number") return null;
-  return { deviceId, role };
-};
+const lookup: PairingLookup = tokensTable({ client: documents, tableName }).lookup;
 
 const authorize = createAuthorizer({ region, account, lookup });
 
