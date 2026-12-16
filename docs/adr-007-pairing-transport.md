@@ -79,5 +79,7 @@ Migrating back is the same steps in reverse.
 ## Consequences
 
 - Phones pair with nothing but the QR code.
-- A revoked phone is refused by the agent at once (ADR-004), but its IoT token stays valid until it is revoked in the
-  `Tokens` table. The phone key is stored with the token so a later `revoke` call can find it.
+- `POST /revoke` (agent token, `{ phoneKey }`) marks every token issued to that phone on the agent's device revoked.
+  It finds them with a query on the `byDevicePhone` index (`deviceId`, `phoneKey`). `remote-agent revoke --pairing-url`
+  calls it after removing the phone from the allow list. The agent refuses the phone at once. IoT refuses new
+  connections at once and closes an open one at its next policy refresh, within 300 s.

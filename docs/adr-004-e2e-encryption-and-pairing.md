@@ -25,7 +25,7 @@ IoT Core sees every payload. A terminal stream contains code, tokens, and shell 
 
 ### Not yet implemented
 
-- Revoking a phone in the agent does not yet revoke its IoT token in the `Tokens` table (see ADR-007).
+- `remote-agent revoke --pairing-url` also revokes the phone's IoT tokens (see ADR-007).
 - Rekeying within a long connection. Each reconnect rekeys, and IoT disconnects after at most 1 hour, which bounds the key lifetime.
 
 ## Consequences
