@@ -49,6 +49,13 @@ public final class PTY {
         }
     }
 
+    /// The terminal device path of the child side, for example `/dev/ttys004`.
+    public var terminalName: String? {
+        var buffer = [CChar](repeating: 0, count: 128)
+        guard cpty_slave_name(master, &buffer, UInt(buffer.count)) == 0 else { return nil }
+        return String(cString: buffer)
+    }
+
     public func resize(rows: UInt16, cols: UInt16) throws {
         guard cpty_resize(master, rows, cols) == 0 else { throw PTYError.resizeFailed(errno) }
     }
