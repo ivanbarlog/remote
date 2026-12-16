@@ -7,3 +7,5 @@ node_modules/
 # spike secrets and build output
 infra/spike/.spike-env
 infra/spike/dist/
+infra/cdk.out/
+infra/.remote-env

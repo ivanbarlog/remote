@@ -16,6 +16,8 @@ public struct SessionLinkConfig {
     /// Idle ack interval in seconds.
     public var ackInterval: TimeInterval
     public var maxChunkBytes: Int
+    /// End-to-end encryption. Nil sends everything in plaintext, which only tests and the loopback mode do.
+    public var security: SecureChannel?
     public var session: (SessionConfig) -> SessionConfig
 
     public init(
@@ -29,6 +31,7 @@ public struct SessionLinkConfig {
         ackEvery: Int = 16,
         ackInterval: TimeInterval = 1,
         maxChunkBytes: Int = Chunk.defaultMaxChunkBytes,
+        security: SecureChannel? = nil,
         session: @escaping (SessionConfig) -> SessionConfig = { $0 }
     ) {
         self.transport = transport
@@ -41,6 +44,7 @@ public struct SessionLinkConfig {
         self.ackEvery = ackEvery
         self.ackInterval = ackInterval
         self.maxChunkBytes = maxChunkBytes
+        self.security = security
         self.session = session
     }
 }
@@ -56,6 +60,10 @@ public final class SessionLink {
     public var onControl: ((Message) -> Void)?
     /// Called when the peer could not replay everything. The agent should send a snapshot.
     public var onLostOutput: (() -> Void)?
+    /// Called for every `hello` from the peer, so the peer is known to be subscribed. The phone sends its size here.
+    public var onPeerHello: (() async -> Void)?
+    /// Called when the agent refuses the phone (for example after revocation). The reason is not authenticated.
+    public var onRefused: ((String) -> Void)?
     /// Called after each successful connect and subscribe, before `hello` is sent.
     public var onConnected: (() -> Void)?
     public var onState: ((SessionState) -> Void)?
@@ -106,7 +114,7 @@ public final class SessionLink {
             try await self.config.transport.subscribe(self.receiveTopic)
             self.setTransportUp(true)
             self.onConnected?()
-            await self.publish(self.channel.makeHello())
+            await self.greetPeer()
         }
         let machine = SessionMachine(sessionConfig)
 
@@ -120,6 +128,7 @@ public final class SessionLink {
             while !Task.isCancelled {
                 guard let self else { return }
                 try? await Task.sleep(nanoseconds: UInt64(self.config.ackInterval * 1e9))
+                if let retry = self.config.security?.handshakeRetry() { await self.publish(retry, plain: true) }
                 if let ack = self.channel.pendingAck() { await self.publish(ack) }
             }
         }
@@ -131,6 +140,15 @@ public final class SessionLink {
     /// Sequences `bytes` as a `data` frame and publishes it when connected.
     public func send(_ bytes: Data) async {
         await publish(channel.send(bytes))
+    }
+
+    /// Agent: ends the session with `phoneKey` if it is the current peer. The phone is told, then its keys are dropped.
+    public func dropPeer(_ phoneKey: Data, reason: String = "revoked") async {
+        guard let security = config.security, security.peerKey == phoneKey else { return }
+        var close = Message(kind: .close)
+        close.reason = reason
+        await publish(close)
+        security.reset(ifPeer: phoneKey)
     }
 
     /// Sends a `resize`, `signal` or `close` frame. These are not replayed.
@@ -154,9 +172,26 @@ public final class SessionLink {
         return transportUp
     }
 
-    private func publish(_ message: Message) async {
+    /// The phone starts a handshake, the agent greets a phone it already has a session with.
+    private func greetPeer() async {
+        guard let security = config.security else {
+            await publish(channel.makeHello())
+            return
+        }
+        if config.role == .phone, let first = try? security.beginHandshake() {
+            await publish(first, plain: true)
+        } else if security.isEstablished {
+            await publish(channel.makeHello())
+        }
+    }
+
+    private func publish(_ message: Message, plain: Bool = false) async {
         guard isConnected() else { return }
-        let frame = message.encode()
+        var frame = message.encode()
+        if let security = config.security, !plain {
+            guard let sealed = try? security.seal(frame) else { return } // stays in the replay buffer
+            frame = sealed.encode()
+        }
         do {
             if frame.count <= config.maxChunkBytes {
                 try await config.transport.publish(sendTopic, frame)
@@ -172,11 +207,43 @@ public final class SessionLink {
 
     private func handle(_ payload: Data) async {
         guard let frame = unchunk(payload), let message = try? Message.decode(frame) else { return }
+        guard let security = config.security else {
+            await process(message)
+            return
+        }
+        switch message.kind {
+        case .handshake, .close:
+            let output = security.receive(message)
+            for reply in output.frames { await publish(reply, plain: true) }
+            await handle(event: output.event)
+        case .sealed:
+            guard let plain = security.open(message), let inner = try? Message.decode(plain) else {
+                if config.role == .agent, let ask = security.needHandshakeFrame() { await publish(ask, plain: true) }
+                return
+            }
+            await process(inner)
+        default:
+            return // plaintext application frames are never accepted when encryption is on
+        }
+    }
+
+    private func handle(event: SecureChannel.Event) async {
+        switch event {
+        case .none: return
+        case .established: await publish(channel.makeHello())
+        case .refused(let reason): onRefused?(reason)
+        case .needHandshake:
+            if let first = try? config.security?.beginHandshake() { await publish(first, plain: true) }
+        }
+    }
+
+    private func process(_ message: Message) async {
         let received = channel.receive(message)
         for bytes in received.payloads { onData?(bytes) }
         for control in received.control { onControl?(control) }
         if received.lostOutput { onLostOutput?() }
         for outgoing in received.outgoing { await publish(outgoing) }
+        if received.peerHello { await onPeerHello?() }
     }
 
     private func unchunk(_ payload: Data) -> Data? {

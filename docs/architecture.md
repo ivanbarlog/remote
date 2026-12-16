@@ -29,10 +29,12 @@ Here `scope` is `remote`, `group` is `<deviceId>`, and the channel is `<sessionI
 | `signal` | Send a signal (for example INT) to the foreground process |
 | `ack` | Highest contiguous seq received |
 | `close` | End the session |
+| `handshake` | Noise IK message. An empty body from the agent asks the phone to handshake again |
+| `sealed` | `[8 byte nonce][ChaChaPoly ciphertext and tag]` over another frame (ADR-004) |
 
 ## Payload encoding
 
-AWS IoT Core accepts binary MQTT payloads, but the realtime-core envelope is JSON and the browser-style transports use text. Decision: frames are binary (a one byte type, varint seq, then body) after encryption, and the JSON form with base64 is kept only as a debug codec. Frame layout: `[type byte][uvarint seq][body]`, types 1 hello, 2 data, 3 resize, 4 signal, 5 ack, 6 close. The protocol version is in the `hello` body. `Message` in `RemoteCore` implements both codecs and `testdata/protocol.json` holds the vectors the Swift tests check. The file is the protocol spec, so another implementation can be verified against it. Base64 costs about 33 percent more bytes and is not used on the wire by default.
+AWS IoT Core accepts binary MQTT payloads, but the realtime-core envelope is JSON and the browser-style transports use text. Decision: frames are binary (a one byte type, varint seq, then body) after encryption, and the JSON form with base64 is kept only as a debug codec. Frame layout: `[type byte][uvarint seq][body]`, types 1 hello, 2 data, 3 resize, 4 signal, 5 ack, 6 close, 7 handshake, 8 sealed. With encryption on, only `handshake`, `sealed` and a refusal `close` appear on the wire. The protocol version is in the `hello` body. `Message` in `RemoteCore` implements both codecs and `testdata/protocol.json` holds the vectors the Swift tests check. The file is the protocol spec, so another implementation can be verified against it. Base64 costs about 33 percent more bytes and is not used on the wire by default.
 
 ## Chunking
 
@@ -73,8 +75,9 @@ States: `disconnected`, `connecting`, `connected`, `backoff`, `closed`.
 
 All shared code lives in the Swift package `RemoteCore` (`swift/`), used by the agent and the iOS app.
 
-- `Transport` is a protocol (`connect`, `subscribe`, `publish`, events) with an MQTT implementation (M3) and `FakeBroker`, an in-memory implementation for tests and loopback mode.
+- `Transport` is a protocol (`connect`, `subscribe`, `publish`, events) with `MqttTransport` (mqtt-nio, TLS on 443 with ALPN `mqtt`, custom authorizer in the MQTT username and password, one fresh `MQTTClient` per connect) and `FakeBroker`, an in-memory implementation for tests and loopback mode.
 - `SessionMachine` runs the reconnect state machine. `ReliableChannel` adds seq, ack and replay. `SessionLink` combines them with a `Transport`, topics and chunking.
 - Crypto (M4) uses CryptoKit (Curve25519, ChaChaPoly, HKDF) and stores keys in the Keychain on Apple platforms.
 - `AgentKit` (macOS agent only) runs `tmux` with `kiro-cli` on a PTY made by `forkpty` through the `CPty` shim, and exposes read, write, resize.
-- `remote-agent` is the executable that wires them together.
+- `remote-agent` is the executable that wires them together. `remote-agent --device-id ID --session ID --endpoint HOST --authorizer NAME [-- command]` runs a command on a PTY through IoT Core, with the token in `REMOTE_TOKEN`.
+- `remote-client` is the CLI test client with the same options. It attaches the local terminal (raw mode, Ctrl-] quits) to an agent session and sends the window size when the agent says hello.

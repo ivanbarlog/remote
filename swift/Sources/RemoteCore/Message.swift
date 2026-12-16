@@ -3,10 +3,13 @@ import Foundation
 /// Protocol message.
 ///
 /// Binary frame: `[type byte][uvarint seq][body]`. The JSON form is a debug codec.
+///
+/// `handshake` carries a Noise message in `data` (an empty body from the agent asks the phone to handshake again).
+/// `sealed` carries `[8 byte big-endian nonce][ChaChaPoly ciphertext and tag]` in `data`, and the plaintext is another frame.
 /// `testdata/protocol.json` is the spec both codecs are checked against.
 public struct Message: Equatable {
     public enum Kind: UInt8, CaseIterable {
-        case hello = 1, data, resize, signal, ack, close
+        case hello = 1, data, resize, signal, ack, close, handshake, sealed
 
         var name: String {
             switch self {
@@ -16,6 +19,8 @@ public struct Message: Equatable {
             case .signal: return "signal"
             case .ack: return "ack"
             case .close: return "close"
+            case .handshake: return "handshake"
+            case .sealed: return "sealed"
             }
         }
     }
@@ -49,7 +54,7 @@ public struct Message: Equatable {
             out.append(version)
             Message.appendUvarint(&out, lastSeq)
             out.append(contentsOf: caps.joined(separator: ",").utf8)
-        case .data: out.append(data)
+        case .data, .handshake, .sealed: out.append(data)
         case .resize:
             Message.appendUvarint(&out, UInt64(rows))
             Message.appendUvarint(&out, UInt64(cols))
@@ -76,7 +81,7 @@ public struct Message: Equatable {
             m.lastSeq = try readUvarint(body, &j)
             let caps = String(decoding: body[j...], as: UTF8.self)
             m.caps = caps.isEmpty ? [] : caps.components(separatedBy: ",")
-        case .data: m.data = Data(body)
+        case .data, .handshake, .sealed: m.data = Data(body)
         case .resize:
             var j = 0
             let r = try readUvarint(body, &j)

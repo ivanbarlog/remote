@@ -1,4 +1,4 @@
-import { buildPolicy, type PolicyDocument } from "./policy";
+import { buildPolicy, clientIdPrefix, type PolicyDocument, type Role } from "./policy";
 
 /**
  * Adapted from the BeeSolve realtime-server contract. Native clients connect directly to the
@@ -14,11 +14,16 @@ export interface AuthorizeRequest {
 }
 
 export type AuthorizeResult =
-  | { readonly effect: "allow"; readonly deviceId: string; readonly policy: PolicyDocument }
+  | { readonly effect: "allow"; readonly deviceId: string; readonly role: Role; readonly policy: PolicyDocument }
   | { readonly effect: "deny"; readonly reason: string };
 
-/** Looks up the device id for a pairing token. Placeholder until M4 (pairing). */
-export type PairingLookup = (token: string) => Promise<string | null>;
+export interface PairedToken {
+  readonly deviceId: string;
+  readonly role: Role;
+}
+
+/** Looks up the device and role for a token. M4 replaces issuing with QR pairing, the lookup stays. */
+export type PairingLookup = (token: string) => Promise<PairedToken | null>;
 
 export interface AuthorizerConfig {
   readonly region: string;
@@ -33,15 +38,19 @@ export function createAuthorizer(config: AuthorizerConfig) {
     if (!idPattern.test(request.clientId)) return deny("invalid client id");
     const token = nonEmpty(request.password) ?? nonEmpty(request.headers["x-remote-token"]) ?? nonEmpty(request.query["token"]);
     if (token == null) return deny("missing token");
-    const deviceId = await config.lookup(token);
-    if (deviceId == null || !idPattern.test(deviceId)) return deny("unknown device");
+    const paired = await config.lookup(token);
+    if (paired == null || !idPattern.test(paired.deviceId)) return deny("unknown device");
+    const { deviceId, role } = paired;
+    if (!request.clientId.startsWith(clientIdPrefix(role, deviceId))) return deny("client id does not match role and device");
     return {
       effect: "allow",
       deviceId,
+      role,
       policy: buildPolicy({
         region: config.region,
         account: config.account,
         deviceId,
+        role,
         clientId: request.clientId,
       }),
     };
@@ -56,7 +65,7 @@ function deny(reason: string): AuthorizeResult {
   return { effect: "deny", reason };
 }
 
-/** Device-pairing stub: accepts tokens from an in-memory map. Replace in M4. */
-export function stubPairingLookup(devices: Readonly<Record<string, string>>): PairingLookup {
-  return async (token) => devices[token] ?? null;
+/** In-memory lookup for tests. */
+export function stubPairingLookup(tokens: Readonly<Record<string, PairedToken>>): PairingLookup {
+  return async (token) => tokens[token] ?? null;
 }

@@ -11,11 +11,22 @@ IoT Core sees every payload. A terminal stream contains code, tokens, and shell 
 ## Decision
 
 - Pair by QR code displayed by the agent. It contains device id, a one-time secret, and the agent static public key.
-- Use a Noise handshake: `XX` for first pairing (both sides learn keys), then `IK` for later sessions (phone knows the agent key). Use `Noise_*_25519_ChaChaPoly_SHA256`, because CryptoKit provides Curve25519, ChaChaPoly, SHA-256 and HKDF but not BLAKE2s.
-- Encrypt each frame after the handshake, with the Noise nonce as replay protection.
+- The one-time pairing secret is stored with `@beesolve/action-tokens` (single use via `drainWhenValid`, TTL expiry, throttled creation). The phone exchanges it once for a long-lived device credential. That credential lives in the `Tokens` table as a SHA-256 hash, because it is checked on every connect and action-tokens decrements and stores values in plaintext.
+- Use `Noise_IK_25519_ChaChaPoly_SHA256` for every session, including the first. The QR code already gives the phone the agent's static key, so `XX` is not needed. CryptoKit provides Curve25519, ChaChaPoly, SHA-256 and HMAC but not BLAKE2s. `NoiseHandshake` in `RemoteCore` matches the published cacophony IK vector (`testdata/noise-ik-vector.json`).
+- The prologue is `remote-v1|<deviceId>|<sessionId>`, so a handshake cannot be moved to another device or session.
+- The phone's first message carries the one-time pairing secret as its payload. It is encrypted to the agent's static key, so the relay never sees it. After pairing the payload is empty and the agent recognizes the phone by its static key.
+- Each frame after the handshake is a `sealed` frame: an 8 byte explicit nonce, then ChaChaPoly over the inner frame with the handshake hash as associated data. MQTT QoS 0 can lose and reorder frames, so the receiver uses a 64 frame replay window instead of Noise's implicit counter. The seq/ack/replay layer runs inside the encryption.
+- Every reconnect runs a fresh handshake, which gives a new key per connection. The agent answers a sealed frame it cannot open with an empty `handshake` frame (at most once per second), and the phone handshakes again.
+- An unauthorized phone gets a plaintext `close` with reason `unauthorized`. It is informational only, because anyone can forge it.
 - Handshake messages travel on the same per-direction topics as session frames (`in` from the phone, `out` from the agent), as a dedicated frame type. The `ctl` topic is not used (see docs/architecture.md).
 - The handshake is implemented once in `RemoteCore` on top of CryptoKit, so the agent and the iOS app share it. There is no third-party crypto dependency. If a Noise pattern proves too costly to implement, fall back to X25519 key agreement, HKDF, and ChaChaPoly with per-direction counters, using the same pairing flow.
-- The agent keeps an allow list of phone public keys. Both sides keep their private keys in the Keychain (agent: macOS Keychain, phone: iOS Keychain, device only).
+- The agent keeps an allow list of phone public keys (`AllowList`, a 0600 JSON file). Removing a phone ends its running session at once (`SessionLink.dropPeer`) and refuses its next handshake.
+- Both sides keep their private keys in the Keychain as this-device-only, non-synchronizable items (`KeychainKeyStore`). On iOS the item requires user presence (Face ID, Touch ID or passcode). Linux and the CLI test client use a 0600 file.
+
+### Not yet implemented
+
+- Revoking a phone in the agent does not yet revoke its IoT token in the `Tokens` table (see ADR-007).
+- Rekeying within a long connection. Each reconnect rekeys, and IoT disconnects after at most 1 hour, which bounds the key lifetime.
 
 ## Consequences
 

@@ -11,4 +11,7 @@ int cpty_spawn(const char *path, char *const argv[], unsigned short rows, unsign
 /// Sets the window size of the terminal behind `fd`. Returns 0 or -1 with errno set.
 int cpty_resize(int fd, unsigned short rows, unsigned short cols);
 
+/// Reads the window size of the terminal behind `fd`. Returns 0 or -1 with errno set.
+int cpty_get_size(int fd, unsigned short *rows, unsigned short *cols);
+
 #endif

@@ -9,7 +9,7 @@ const token = process.env["SPIKE_TOKEN"] ?? "";
 const authorize = createAuthorizer({
   region,
   account,
-  lookup: stubPairingLookup(token === "" ? {} : { [token]: deviceId }),
+  lookup: stubPairingLookup(token === "" ? {} : { [token]: { deviceId, role: "agent" } }),
 });
 
 interface IotAuthEvent {
