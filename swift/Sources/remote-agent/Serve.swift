@@ -18,8 +18,12 @@ func serve() async -> Never {
         }
         do { tmux = try Tmux(executable: executable, stateDirectory: stateDirectory) } catch { fail("tmux: \(error)") }
     }
-    if let tmux, let problem = tmux.ensureSession(sessionID: options.sessionID, program: program) { fail(problem) }
-    let command = tmux?.attachCommand(sessionID: options.sessionID, program: program) ?? program
+    if let tmux, let problem = tmux.ensureSession(sessionID: options.sessionID, program: program, directory: options.directory) {
+        fail(problem)
+    }
+    let command = tmux?.attachCommand(sessionID: options.sessionID, program: program, directory: options.directory) ?? program
+    // Without tmux the PTY child inherits this directory.
+    if tmux == nil, let directory = options.directory { FileManager.default.changeCurrentDirectoryPath(directory) }
 
     let allowList = identity.allowList
     let security = SecureChannel(

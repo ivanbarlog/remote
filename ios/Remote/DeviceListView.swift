@@ -13,7 +13,7 @@ struct DeviceListView: View {
                     NavigationLink(value: device) {
                         VStack(alignment: .leading) {
                             Text(device.deviceID).font(.headline)
-                            Text(device.paired ? "session \(device.sessionID)" : "pairing not finished")
+                            Text(device.paired ? device.sessions.joined(separator: ", ") : "pairing not finished")
                                 .font(.caption)
                                 .foregroundStyle(device.paired ? Color.secondary : Color.orange)
                         }
@@ -27,7 +27,7 @@ struct DeviceListView: View {
                 if store.devices.isEmpty {
                     ContentUnavailableView(
                         "No Macs yet", systemImage: "laptopcomputer",
-                        description: Text("Run `remote-agent pair` on your Mac and scan its code."))
+                        description: Text("Scan the code in the Remote menu on your Mac, or from `remote-agent pair`."))
                 }
             }
             .navigationTitle("Remote")

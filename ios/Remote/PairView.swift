@@ -16,7 +16,7 @@ struct PairView: View {
         NavigationStack {
             Form {
                 if QRScanner.isAvailable {
-                    Section("Scan the code from remote-agent pair") {
+                    Section("Scan the code from your Mac") {
                         QRScanner { code in pair(code) }
                             .frame(height: 280)
                             .listRowInsets(EdgeInsets())
@@ -33,7 +33,7 @@ struct PairView: View {
                     TextField("Session id", text: $sessionID)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Text("Must match --session of the agent.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Used when the code names no session. Codes from the Mac app do.").font(.footnote).foregroundStyle(.secondary)
                 }
                 if let message {
                     Section { Text(message).foregroundStyle(.red) }

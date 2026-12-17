@@ -82,6 +82,37 @@ final class DeviceStorePairTests: XCTestCase {
         XCTAssertEqual(store.token(for: device), "tok")
     }
 
+    func testCodeSessionWinsAndAKnownMacOnlyAddsTheSession() async throws {
+        let store = DeviceStore(storage: MemoryStorage())
+        let first = PairingCode(
+            host: "h", authorizer: "a", deviceID: "mac1", agentKey: Data(repeating: 1, count: 32),
+            secret: Data(repeating: 2, count: 32), pairingURL: URL(string: "https://pairing.example/"), sessionID: "web")
+        let device = try await store.pair(uri: first.uri, sessionID: "main", client: FakePairingClient(result: .success("tok")), phoneKey: { NoiseKeyPair() })
+        XCTAssertEqual(device.sessionID, "web")
+        store.markPaired("mac1")
+
+        var second = first
+        second.sessionID = "api"
+        second.secret = Data(repeating: 3, count: 32)
+        let rejecting = FakePairingClient(result: .failure(PairingClientError.rejected(400)))
+        let added = try await store.pair(uri: second.uri, sessionID: "main", client: rejecting, phoneKey: { NoiseKeyPair() })
+        XCTAssertEqual(added.sessionID, "api", "no redeem for a Mac that is already paired")
+        XCTAssertEqual(added.sessions, ["web", "api"])
+        XCTAssertEqual(store.token(for: added), "tok")
+
+        store.removeSession("api", for: "mac1")
+        XCTAssertEqual(store.devices.first?.sessions, ["web"])
+        XCTAssertEqual(store.devices.first?.sessionID, "web")
+        store.removeSession("web", for: "mac1")
+        XCTAssertEqual(store.devices.first?.sessions, ["web"], "the last session stays")
+    }
+
+    func testDevicesSavedBeforeSessionsStillLoad() throws {
+        let old = #"[{"deviceID":"mac1","host":"h","authorizer":"a","agentKey":"AQ==","sessionID":"main","paired":true}]"#
+        let devices = try JSONDecoder().decode([Device].self, from: Data(old.utf8))
+        XCTAssertEqual(devices.first?.sessions, ["main"])
+    }
+
     func testPairErrors() async {
         let store = DeviceStore(storage: MemoryStorage())
         let ok = FakePairingClient(result: .success("tok"))

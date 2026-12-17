@@ -9,11 +9,39 @@ struct Device: Codable, Identifiable, Equatable {
     var authorizer: String
     var agentKey: Data
     var pairingURL: URL?
+    /// The session that opens next (the last one used).
     var sessionID: String
+    /// Every session this phone knows on the Mac, one per folder in the Mac app. Contains `sessionID`.
+    var sessions: [String]
     /// False until the first session completes the Noise handshake with the pairing secret.
     var paired: Bool
 
     var id: String { deviceID }
+
+    init(deviceID: String, host: String, authorizer: String, agentKey: Data, pairingURL: URL?, sessionID: String, paired: Bool) {
+        self.deviceID = deviceID
+        self.host = host
+        self.authorizer = authorizer
+        self.agentKey = agentKey
+        self.pairingURL = pairingURL
+        self.sessionID = sessionID
+        sessions = [sessionID]
+        self.paired = paired
+    }
+
+    /// Devices saved before `sessions` existed have only `sessionID`.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        deviceID = try container.decode(String.self, forKey: .deviceID)
+        host = try container.decode(String.self, forKey: .host)
+        authorizer = try container.decode(String.self, forKey: .authorizer)
+        agentKey = try container.decode(Data.self, forKey: .agentKey)
+        pairingURL = try container.decodeIfPresent(URL.self, forKey: .pairingURL)
+        sessionID = try container.decode(String.self, forKey: .sessionID)
+        sessions = try container.decodeIfPresent([String].self, forKey: .sessions) ?? [sessionID]
+        if !sessions.contains(sessionID) { sessions.append(sessionID) }
+        paired = try container.decode(Bool.self, forKey: .paired)
+    }
 }
 
 enum PairingError: LocalizedError, Equatable {
@@ -65,13 +93,20 @@ final class DeviceStore {
         try storage.saveDevices(devices)
     }
 
-    /// Validates a scanned or pasted code, redeems the phone's IoT token and stores the device.
+    /// Validates a scanned or pasted code, redeems the phone's IoT token and stores the device. A code that names a
+    /// session (the Mac app's codes do) picks that session over `sessionID`. A code for a Mac that is already paired
+    /// (same device and key) only adds its session: nothing is redeemed, and the unused offer expires on its own.
     func pair(
         uri: String, sessionID: String, client: PairingClient = HTTPPairingClient(),
         phoneKey: () throws -> NoiseKeyPair = PhoneIdentity.load
     ) async throws -> Device {
-        guard Topic.isSafeID(sessionID) else { throw PairingError.badSession }
         guard let code = try? PairingCode(uri: uri.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw PairingError.notACode }
+        let sessionID = code.sessionID ?? sessionID
+        guard Topic.isSafeID(sessionID) else { throw PairingError.badSession }
+        if let known = devices.first(where: { $0.deviceID == code.deviceID }), known.paired, known.agentKey == code.agentKey {
+            setSession(sessionID, for: known.deviceID)
+            return devices.first { $0.deviceID == known.deviceID } ?? known
+        }
         guard code.pairingURL != nil else { throw PairingError.noPairingURL }
         let key = try phoneKey()
         let token: String
@@ -105,9 +140,19 @@ final class DeviceStore {
         }
     }
 
+    /// Makes `sessionID` the one that opens next, adding it to the device's sessions.
     func setSession(_ sessionID: String, for deviceID: String) {
         guard Topic.isSafeID(sessionID), let index = devices.firstIndex(where: { $0.deviceID == deviceID }) else { return }
         devices[index].sessionID = sessionID
+        if !devices[index].sessions.contains(sessionID) { devices[index].sessions.append(sessionID) }
+        try? storage.saveDevices(devices)
+    }
+
+    /// Forgets a session on this phone. The last one stays. The tmux session on the Mac is untouched.
+    func removeSession(_ sessionID: String, for deviceID: String) {
+        guard let index = devices.firstIndex(where: { $0.deviceID == deviceID }), devices[index].sessions.count > 1 else { return }
+        devices[index].sessions.removeAll { $0 == sessionID }
+        if devices[index].sessionID == sessionID, let first = devices[index].sessions.first { devices[index].sessionID = first }
         try? storage.saveDevices(devices)
     }
 

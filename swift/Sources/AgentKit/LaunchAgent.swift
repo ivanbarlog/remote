@@ -11,16 +11,20 @@ public struct LaunchAgent: Equatable {
     /// Absolute path of tmux, because launchd does not load the user's shell PATH.
     public var tmux: String?
     public var program: [String]
+    /// Folder the session's program starts in. Nil: the agent's working directory (the home folder under launchd).
+    public var directory: String?
     public var stateDirectory: URL?
     public var home: URL
 
     public init(deviceID: String, sessionID: String, executable: String, tmux: String?, program: [String],
-                stateDirectory: URL? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+                directory: String? = nil, stateDirectory: URL? = nil,
+                home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.deviceID = deviceID
         self.sessionID = sessionID
         self.executable = executable
         self.tmux = tmux
         self.program = program
+        self.directory = directory
         self.stateDirectory = stateDirectory
         self.home = home
     }
@@ -32,6 +36,7 @@ public struct LaunchAgent: Equatable {
     public var arguments: [String] {
         var arguments = [executable, "run", "--device-id", deviceID, "--session", sessionID]
         if let tmux { arguments += ["--tmux", tmux] } else { arguments.append("--no-tmux") }
+        if let directory { arguments += ["--cwd", directory] }
         if !program.isEmpty { arguments += ["--"] + program }
         return arguments
     }

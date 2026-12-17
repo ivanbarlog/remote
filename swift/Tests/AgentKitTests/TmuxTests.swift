@@ -36,6 +36,24 @@ final class TmuxTests: XCTestCase {
         XCTAssertTrue(condition(), message)
     }
 
+    func testSessionStartsInTheGivenFolder() throws {
+        guard let executable = Tmux.find() else { throw XCTSkip("tmux not installed") }
+        let state = URL(fileURLWithPath: "/tmp/rt-\(UUID().uuidString.prefix(8))")
+        let folder = state.appendingPathComponent("work folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: state) }
+        let tmux = try Tmux(executable: executable, stateDirectory: state)
+        defer { tmux.killServer() }
+        let marker = state.appendingPathComponent("pwd.txt")
+        XCTAssertNil(tmux.ensureSession(sessionID: "cwd", program: ["/bin/sh", "-c", "pwd -P > '\(marker.path)'; sleep 5"],
+                                        directory: folder.path))
+        let deadline = Date().addingTimeInterval(5)
+        while FileManager.default.contents(atPath: marker.path)?.isEmpty ?? true, Date() < deadline { usleep(20_000) }
+        let written = String(decoding: FileManager.default.contents(atPath: marker.path) ?? Data(), as: UTF8.self)
+        // /tmp is a symlink to /private/tmp, and pwd -P prints the real path.
+        XCTAssertTrue(written.trimmingCharacters(in: .newlines).hasSuffix(folder.path), written)
+    }
+
     func testShellStateSurvivesAgentRestart() async throws {
         guard let executable = Tmux.find() else { throw XCTSkip("tmux not installed") }
         // A private state directory (and so socket), short enough for the socket path limit.

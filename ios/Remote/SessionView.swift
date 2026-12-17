@@ -1,8 +1,56 @@
 import RemoteCore
 import SwiftUI
 
-/// Full-screen terminal for one device. The connection pauses in the background and resumes on return.
+/// One Mac: its current session's terminal, and a menu to switch or add sessions. Switching recreates the terminal.
 struct SessionView: View {
+    let store: DeviceStore
+    let device: Device
+
+    @State private var adding = false
+    @State private var newSession = ""
+
+    /// The navigation value is a snapshot. The store has the current session.
+    private var current: Device { store.devices.first { $0.deviceID == device.deviceID } ?? device }
+
+    var body: some View {
+        TerminalSessionView(store: store, device: current)
+            .id(current.sessionID)
+            .navigationTitle("\(current.deviceID) · \(current.sessionID)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("Sessions", systemImage: "rectangle.stack") {
+                        Picker("Session", selection: Binding(
+                            get: { current.sessionID }, set: { store.setSession($0, for: current.deviceID) }
+                        )) {
+                            ForEach(current.sessions, id: \.self) { Text($0).tag($0) }
+                        }
+                        Button("Add session…", systemImage: "plus") { adding = true }
+                        if current.sessions.count > 1 {
+                            Button("Forget \(current.sessionID)", systemImage: "minus.circle", role: .destructive) {
+                                store.removeSession(current.sessionID, for: current.deviceID)
+                            }
+                        }
+                    }
+                }
+            }
+            .alert("Add session", isPresented: $adding) {
+                TextField("Session id", text: $newSession)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Open") {
+                    store.setSession(newSession.trimmingCharacters(in: .whitespaces), for: current.deviceID)
+                    newSession = ""
+                }
+                Button("Cancel", role: .cancel) { newSession = "" }
+            } message: {
+                Text("The session id shown in the Mac app, or --session of remote-agent. Scanning a folder's code adds it too.")
+            }
+    }
+}
+
+/// Full-screen terminal for one session. The connection pauses in the background and resumes on return.
+private struct TerminalSessionView: View {
     let store: DeviceStore
     let device: Device
 
@@ -22,8 +70,6 @@ struct SessionView: View {
                 ProgressView()
             }
         }
-        .navigationTitle(device.deviceID)
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: start)
         .onDisappear { controller?.suspend() }
         .onChange(of: scenePhase) { _, phase in

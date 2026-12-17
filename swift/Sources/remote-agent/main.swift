@@ -46,7 +46,7 @@ case "revoke":
     await revoke()
 case "pair":
     try await pair()
-    if options.sessionID.isEmpty { exit(0) }
+    if options.sessionID.isEmpty || options.json { exit(0) }
     await serve()
 default:
     await serve()

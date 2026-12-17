@@ -25,6 +25,11 @@ final class ServiceTests: XCTestCase {
         XCTAssertEqual(agent.arguments, ["/x", "run", "--device-id", "d", "--session", "s", "--no-tmux"])
     }
 
+    func testFolderIsPassedToTheAgent() {
+        let agent = LaunchAgent(deviceID: "d", sessionID: "s", executable: "/x", tmux: "/t", program: [], directory: "/Users/me/code")
+        XCTAssertEqual(agent.arguments, ["/x", "run", "--device-id", "d", "--session", "s", "--tmux", "/t", "--cwd", "/Users/me/code"])
+    }
+
     func testConfigRoundTripsPrivately() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cfg-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

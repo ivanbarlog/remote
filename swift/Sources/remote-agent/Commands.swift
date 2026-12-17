@@ -84,11 +84,18 @@ func pair() async throws {
     let config = settings()
     let code = PairingCode(
         host: config.endpoint, authorizer: config.authorizer, deviceID: options.deviceID,
-        agentKey: identity.key.publicKey, secret: try identity.allowList.makeOffer(), pairingURL: config.pairingURL)
+        agentKey: identity.key.publicKey, secret: try identity.allowList.makeOffer(), pairingURL: config.pairingURL,
+        sessionID: options.sessionID.isEmpty ? nil : options.sessionID)
     if config.pairingURL != nil {
         do { try await HTTPPairingClient().offer(code: code, agentToken: agentToken()) } catch {
             fail("cannot register the pairing offer: \(error)")
         }
+    }
+    if options.json {
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(AllowList.offerLifetime))
+        let output: [String: String] = ["uri": code.uri, "expiresAt": expires]
+        FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys, .withoutEscapingSlashes]) + Data("\n".utf8))
+        return
     }
     // Written unbuffered so the code appears at once when stdout is a file or a pipe.
     FileHandle.standardOutput.write(Data("Pairing code (valid for \(Int(AllowList.offerLifetime / 60)) minutes, one use):\n\(code.uri)\n".utf8))
@@ -105,7 +112,7 @@ func service() -> Never {
     let custom = ProcessInfo.processInfo.environment["REMOTE_STATE_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
     let agent = LaunchAgent(
         deviceID: options.deviceID, sessionID: options.sessionID, executable: executable, tmux: tmux,
-        program: options.program, stateDirectory: custom)
+        program: options.program, directory: options.directory, stateDirectory: custom)
     switch options.subcommand {
     case "install":
         _ = settings()
