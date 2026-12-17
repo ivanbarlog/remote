@@ -13,6 +13,9 @@ func fail(_ message: String) -> Never {
 }
 
 /// Agent log line on stderr (the launchd log file). Never terminal content, keystrokes or tokens.
+/// `log` for code outside the main actor.
+func remoteLog(_ message: String) { log(message) }
+
 func log(_ message: String) {
     let stamp = ISO8601DateFormatter().string(from: Date())
     FileHandle.standardError.write(Data("\(stamp) remote-agent: \(message)\n".utf8))
@@ -44,6 +47,8 @@ do { identity = try AgentIdentity.load(deviceID: options.deviceID) } catch { fai
 switch options.command {
 case "phones":
     listPhones()
+case "stats":
+    showStats()
 case "revoke":
     await revoke()
 case "pair":

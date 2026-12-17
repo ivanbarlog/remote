@@ -83,6 +83,12 @@ Mac. Stopping or restarting the agent leaves it running; `exit` in the session e
 `remote-agent` may read its Keychain item after each new build: choose Always Allow. `remote-agent --help` lists all
 commands.
 
+### Traffic stats
+
+Each agent counts its own MQTT traffic (messages, bytes, IoT billing units of 5 KB, retransmit probes, connects) and
+keeps daily totals on this Mac only, in `~/Library/Application Support/remote/stats/`. It also logs the last minute's
+numbers to its log file. `remote-agent stats --device-id mac1` prints them per day and session with a cost estimate.
+
 ## Security model (summary)
 
 - The agent and phone pair once by scanning a QR code shown by the agent. The QR carries a device id, a pairing secret, and the agent's public key.

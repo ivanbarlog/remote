@@ -79,6 +79,7 @@ public final class SessionLink {
     private var currentState: SessionState = .disconnected
     private var transportUp = false
     private var reassembler = Chunk.Reassembler()
+    private var counters = LinkStats()
 
     public init(_ config: SessionLinkConfig) throws {
         self.config = config
@@ -95,6 +96,12 @@ public final class SessionLink {
 
     public var state: SessionState { lock.lock(); defer { lock.unlock() }; return currentState }
     public var unackedBytes: Int { channel.unackedBytes }
+    /// Traffic since this link was created.
+    public var stats: LinkStats { lock.lock(); defer { lock.unlock() }; return counters }
+
+    private func count(_ update: (inout LinkStats) -> Void) {
+        lock.lock(); update(&counters); lock.unlock()
+    }
 
     /// Runs until the task is cancelled. It can run again afterwards (the app does this when it returns from the
     /// background), and the replay buffer carries over. Each run has its own inbox, because cancelling the
@@ -102,8 +109,10 @@ public final class SessionLink {
     public func run() async {
         let (inbox, inboxContinuation) = AsyncStream<Data>.makeStream()
         defer { inboxContinuation.finish() }
-        config.transport.setOnMessage { [inboxContinuation, receiveTopic] topic, payload in
-            if topic == receiveTopic { inboxContinuation.yield(payload) }
+        config.transport.setOnMessage { [weak self, inboxContinuation, receiveTopic] topic, payload in
+            guard topic == receiveTopic else { return }
+            self?.count { $0.countIn(payload.count) }
+            inboxContinuation.yield(payload)
         }
         let userHooks = config.session(SessionConfig(transport: config.transport, clientIDPrefix: config.clientIDPrefix))
         var sessionConfig = userHooks
@@ -117,6 +126,7 @@ public final class SessionLink {
             guard let self else { return }
             try await self.config.transport.subscribe(self.receiveTopic)
             self.setTransportUp(true)
+            self.count { $0.connects += 1 }
             self.onConnected?()
             await self.greetPeer()
         }
@@ -134,6 +144,7 @@ public final class SessionLink {
                 try? await Task.sleep(nanoseconds: UInt64(self.config.ackInterval * 1e9))
                 if let retry = self.config.security?.handshakeRetry() { await self.publish(retry, plain: true) }
                 if let ack = self.channel.pendingAck() { await self.publish(ack) }
+                if let probe = self.channel.probe(), await self.publish(probe) { self.count { $0.probes += 1 } }
             }
         }
         await machine.run()
@@ -192,24 +203,31 @@ public final class SessionLink {
         }
     }
 
-    private func publish(_ message: Message, plain: Bool = false) async {
-        guard isConnected() else { return }
+    /// Returns whether the frame went out.
+    @discardableResult
+    private func publish(_ message: Message, plain: Bool = false) async -> Bool {
+        guard isConnected() else { return false }
         var frame = message.encode()
         if let security = config.security, !plain {
-            guard let sealed = try? security.seal(frame) else { return } // stays in the replay buffer
+            guard let sealed = try? security.seal(frame) else { return false } // stays in the replay buffer
             frame = sealed.encode()
         }
         do {
             if frame.count <= config.maxChunkBytes {
                 try await config.transport.publish(sendTopic, frame)
+                count { $0.countOut(frame.count) }
             } else {
                 for piece in try Chunk.split(frame, maxChunkBytes: config.maxChunkBytes) {
                     try await config.transport.publish(sendTopic, piece)
+                    count { $0.countOut(piece.count) }
                 }
             }
         } catch {
             // The frame stays in the replay buffer and goes out after the next hello.
+            count { $0.failedPublishes += 1 }
+            return false
         }
+        return true
     }
 
     private func handle(_ payload: Data) async {
