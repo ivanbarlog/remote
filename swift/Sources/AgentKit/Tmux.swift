@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 
 /// The agent's tmux server (ADR-006). It has its own socket file and config in the agent's state directory, so the
@@ -53,16 +55,19 @@ public struct Tmux {
 
     public static func sessionName(_ sessionID: String) -> String { "remote-\(sessionID)" }
 
-    /// argv that attaches to the session, creating it with `program` when it does not exist yet.
-    public func attachCommand(sessionID: String, program: [String]) -> [String] {
-        [executable, "-S", socket.path, "-f", configFile.path, "new-session", "-A", "-s", Tmux.sessionName(sessionID)] + program
+    /// argv that attaches to the session, creating it with `program` (in `directory`) when it does not exist yet.
+    public func attachCommand(sessionID: String, program: [String], directory: String? = nil) -> [String] {
+        [executable, "-S", socket.path, "-f", configFile.path, "new-session", "-A", "-s", Tmux.sessionName(sessionID)]
+            + Tmux.directoryArguments(directory) + program
     }
 
     /// Creates the session detached if it does not exist, so tmux's own errors can be read and logged (an attached
     /// client prints them on the PTY instead). Returns tmux's message on failure.
-    public func ensureSession(sessionID: String, program: [String]) -> String? {
+    /// `directory` is where `program` starts. It applies only when the session is created.
+    public func ensureSession(sessionID: String, program: [String], directory: String? = nil) -> String? {
         if hasSession(sessionID) { return nil }
-        let (status, output) = capture(["-f", configFile.path, "new-session", "-d", "-s", Tmux.sessionName(sessionID)] + program)
+        let (status, output) = capture(
+            ["-f", configFile.path, "new-session", "-d", "-s", Tmux.sessionName(sessionID)] + Tmux.directoryArguments(directory) + program)
         return status == 0 ? nil : "tmux exited with \(status): \(output.trimmingCharacters(in: .whitespacesAndNewlines))"
     }
 
@@ -82,6 +87,10 @@ public struct Tmux {
     /// Stops this socket's tmux server and every session on it. For tests.
     public func killServer() {
         run(["kill-server"])
+    }
+
+    private static func directoryArguments(_ directory: String?) -> [String] {
+        directory.map { ["-c", $0] } ?? []
     }
 
     private func capture(_ arguments: [String]) -> (Int32, String) {
@@ -113,3 +122,4 @@ public struct Tmux {
 public enum TmuxError: Error, Equatable {
     case socketPathTooLong(String)
 }
+#endif

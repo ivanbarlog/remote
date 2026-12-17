@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import AgentKit
 import Foundation
 import RemoteCore
@@ -18,8 +20,12 @@ func serve() async -> Never {
         }
         do { tmux = try Tmux(executable: executable, stateDirectory: stateDirectory) } catch { fail("tmux: \(error)") }
     }
-    if let tmux, let problem = tmux.ensureSession(sessionID: options.sessionID, program: program) { fail(problem) }
-    let command = tmux?.attachCommand(sessionID: options.sessionID, program: program) ?? program
+    if let tmux, let problem = tmux.ensureSession(sessionID: options.sessionID, program: program, directory: options.directory) {
+        fail(problem)
+    }
+    let command = tmux?.attachCommand(sessionID: options.sessionID, program: program, directory: options.directory) ?? program
+    // Without tmux the PTY child inherits this directory.
+    if tmux == nil, let directory = options.directory { FileManager.default.changeCurrentDirectoryPath(directory) }
 
     let allowList = identity.allowList
     let security = SecureChannel(
@@ -51,7 +57,7 @@ func serve() async -> Never {
         session = AgentSession(pty: pty, link: link, onRedraw: {
             guard let tmux, let terminal else { return }
             tmux.redraw(terminal: terminal)
-        })
+        }, inputFilter: tmux == nil ? nil : TerminalReplies.strip)
     } catch {
         fail("\(error)")
     }
@@ -89,3 +95,4 @@ func prepareEnvironment() {
         setenv("SHELL", String(cString: shell), 1)
     }
 }
+#endif

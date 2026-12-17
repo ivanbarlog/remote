@@ -26,6 +26,8 @@ final class SessionController {
     private var size: (rows: UInt16, cols: UInt16) = (24, 80)
     private weak var surface: TerminalSurface?
     private let onPaired: () -> Void
+    private var pendingInput = Data()
+    private var sender: Task<Void, Never>?
 
     init(device: Device, token: String, key: NoiseKeyPair, pairingSecret: Data?, onPaired: @escaping () -> Void) throws {
         self.device = device
@@ -56,8 +58,28 @@ final class SessionController {
         if !isFinal { status = .idle }
     }
 
+    /// Sends input in order. Bytes typed while a publish is in flight are batched into the next frame, so a burst of
+    /// keys costs one MQTT message instead of one each, without waiting for a timer.
     func send(_ bytes: Data) {
-        Task { [link] in await link.send(bytes) }
+        pendingInput.append(bytes)
+        guard sender == nil else { return }
+        sender = Task { [weak self] in
+            while let self, !self.pendingInput.isEmpty {
+                let batch = self.pendingInput
+                self.pendingInput.removeAll()
+                await self.link.send(batch)
+            }
+            self?.sender = nil
+        }
+    }
+
+    /// Text from the composer, then Enter, as one frame. Several lines go as a bracketed paste, so kiro-cli (or any
+    /// program that enables bracketed paste) keeps them as one multi-line input instead of submitting the first line.
+    /// tmux drops the paste markers for programs that did not ask for them, which then see typed lines.
+    func sendText(_ text: String) {
+        let body = text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
+        let payload = body.contains("\r") ? "\u{1B}[200~" + body + "\u{1B}[201~\r" : body + "\r"
+        send(Data(payload.utf8))
     }
 
     func resize(rows: Int, cols: Int) {

@@ -1,4 +1,4 @@
-.PHONY: build test swift-build swift-test infra-build infra-test ios-project ios-build ios-test ios-signing ios-device
+.PHONY: build test swift-build swift-test infra-build infra-test ios-project ios-build ios-test ios-signing ios-device mac-app sign-agent
 
 HAVE_SWIFT := $(shell command -v swift 2>/dev/null)
 HAVE_BUN := $(shell command -v bun 2>/dev/null)
@@ -66,3 +66,22 @@ ios-device: ios-project
 	@test -n "$(DEVICE)" || { echo "set DEVICE=<id> (xcrun devicectl list devices)"; exit 1; }
 	cd ios && xcodebuild build -project Remote.xcodeproj -scheme Remote -configuration Debug -destination "id=$(DEVICE)" -derivedDataPath build -allowProvisioningUpdates $(IOS_FLAGS)
 	xcrun devicectl device install app --device "$(DEVICE)" $(IOS_DERIVED)/Build/Products/Debug-iphoneos/Remote.app
+
+# The Mac menu bar app. It drives remote-agent, which is installed to ~/.local/bin first, because the launchd services
+# it creates record the agent's path. The app lands in ~/Applications.
+mac-app: ios-project
+	swift build --package-path swift -c release --product remote-agent
+	mkdir -p $(HOME)/.local/bin $(HOME)/Applications
+	cp swift/.build/release/remote-agent $(HOME)/.local/bin/remote-agent
+	$(MAKE) --no-print-directory sign-agent
+	cd ios && xcodebuild build -project Remote.xcodeproj -scheme RemoteMac -configuration Release -derivedDataPath build-mac $(IOS_FLAGS)
+	rm -rf "$(HOME)/Applications/Remote for Mac.app"
+	cp -R "ios/build-mac/Build/Products/Release/Remote for Mac.app" $(HOME)/Applications/
+	@echo "installed ~/Applications/Remote for Mac.app"
+
+# Signs the installed agent with your Apple Development certificate when there is one. The Keychain remembers
+# "Always Allow" per signing identity, so a rebuilt agent then reads its token without asking again. Ad-hoc otherwise.
+sign-agent:
+	@identity=$$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development/{print $$2; exit}'); \
+	codesign -f -s "$${identity:--}" --identifier sk.barlog.remote-agent $(HOME)/.local/bin/remote-agent; \
+	echo "signed ~/.local/bin/remote-agent with $${identity:-an ad-hoc signature}"

@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import CPty
 import Foundation
 
@@ -92,3 +94,4 @@ private func sysWrite(_ fd: Int32, _ buf: UnsafeRawPointer, _ n: Int) -> Int {
 private func sysClose(_ fd: Int32) -> Int32 {
     return Darwin.close(fd)
 }
+#endif

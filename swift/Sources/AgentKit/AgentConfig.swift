@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 import RemoteCore
 
@@ -68,3 +70,4 @@ public struct AgentConfig: Codable, Equatable {
         stateDirectory.appendingPathComponent("\(deviceID).token")
     }
 }
+#endif

@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 // remote-agent runs the Mac side of remote. See `remote-agent --help` and README.md.
 import AgentKit
 import Foundation
@@ -46,8 +48,9 @@ case "revoke":
     await revoke()
 case "pair":
     try await pair()
-    if options.sessionID.isEmpty { exit(0) }
+    if options.sessionID.isEmpty || options.json { exit(0) }
     await serve()
 default:
     await serve()
 }
+#endif

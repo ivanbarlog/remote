@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import AgentKit
 import Foundation
 import RemoteCore
@@ -84,11 +86,18 @@ func pair() async throws {
     let config = settings()
     let code = PairingCode(
         host: config.endpoint, authorizer: config.authorizer, deviceID: options.deviceID,
-        agentKey: identity.key.publicKey, secret: try identity.allowList.makeOffer(), pairingURL: config.pairingURL)
+        agentKey: identity.key.publicKey, secret: try identity.allowList.makeOffer(), pairingURL: config.pairingURL,
+        sessionID: options.sessionID.isEmpty ? nil : options.sessionID)
     if config.pairingURL != nil {
         do { try await HTTPPairingClient().offer(code: code, agentToken: agentToken()) } catch {
             fail("cannot register the pairing offer: \(error)")
         }
+    }
+    if options.json {
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(AllowList.offerLifetime))
+        let output: [String: String] = ["uri": code.uri, "expiresAt": expires]
+        FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys, .withoutEscapingSlashes]) + Data("\n".utf8))
+        return
     }
     // Written unbuffered so the code appears at once when stdout is a file or a pipe.
     FileHandle.standardOutput.write(Data("Pairing code (valid for \(Int(AllowList.offerLifetime / 60)) minutes, one use):\n\(code.uri)\n".utf8))
@@ -105,7 +114,7 @@ func service() -> Never {
     let custom = ProcessInfo.processInfo.environment["REMOTE_STATE_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
     let agent = LaunchAgent(
         deviceID: options.deviceID, sessionID: options.sessionID, executable: executable, tmux: tmux,
-        program: options.program, stateDirectory: custom)
+        program: options.program, directory: options.directory, stateDirectory: custom)
     switch options.subcommand {
     case "install":
         _ = settings()
@@ -115,9 +124,15 @@ func service() -> Never {
         print("installed \(agent.label)\n  plist: \(agent.plistURL.path)\n  log:   \(agent.logURL.path)")
     case "uninstall":
         do { try agent.uninstall() } catch { fail("cannot uninstall: \(error)") }
-        print("uninstalled \(agent.label). The tmux session keeps running until you end it.")
+        if options.end, let tmux, let server = try? Tmux(executable: tmux, stateDirectory: stateDirectory) {
+            server.killSession(options.sessionID)
+            print("uninstalled \(agent.label) and ended tmux session \(Tmux.sessionName(options.sessionID)).")
+        } else {
+            print("uninstalled \(agent.label). The tmux session keeps running until you end it.")
+        }
     default:
         print("\(agent.label): \(agent.isLoaded ? "loaded" : "not loaded")\n  log: \(agent.logURL.path)")
     }
     exit(0)
 }
+#endif

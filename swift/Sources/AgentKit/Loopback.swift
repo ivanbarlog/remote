@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 import RemoteCore
 
@@ -53,3 +55,4 @@ public final class Locked<T> {
     public var value: T { lock.lock(); defer { lock.unlock() }; return _value }
     public func withValue(_ body: (inout T) -> Void) { lock.lock(); body(&_value); lock.unlock() }
 }
+#endif

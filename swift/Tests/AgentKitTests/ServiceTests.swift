@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import XCTest
 @testable import AgentKit
 
@@ -14,6 +16,7 @@ final class ServiceTests: XCTestCase {
             "--tmux", "/opt/homebrew/bin/tmux", "--", "kiro-cli",
         ])
         XCTAssertEqual(plist["KeepAlive"] as? Bool, true)
+        XCTAssertEqual(plist["WorkingDirectory"] as? String, "/Users/someone", "not /, where launchd starts")
         XCTAssertEqual(plist["RunAtLoad"] as? Bool, true)
         XCTAssertEqual(plist["StandardErrorPath"] as? String, "/Users/someone/Library/Logs/remote-agent/mac1-main.log")
         let text = String(decoding: try agent.plist(), as: UTF8.self)
@@ -23,6 +26,11 @@ final class ServiceTests: XCTestCase {
     func testWithoutTmuxThePlistSaysSo() {
         let agent = LaunchAgent(deviceID: "d", sessionID: "s", executable: "/x", tmux: nil, program: [])
         XCTAssertEqual(agent.arguments, ["/x", "run", "--device-id", "d", "--session", "s", "--no-tmux"])
+    }
+
+    func testFolderIsPassedToTheAgent() {
+        let agent = LaunchAgent(deviceID: "d", sessionID: "s", executable: "/x", tmux: "/t", program: [], directory: "/Users/me/code")
+        XCTAssertEqual(agent.arguments, ["/x", "run", "--device-id", "d", "--session", "s", "--tmux", "/t", "--cwd", "/Users/me/code"])
     }
 
     func testConfigRoundTripsPrivately() throws {
@@ -55,3 +63,4 @@ final class TmuxFindTests: XCTestCase {
         XCTAssertEqual(found, real.appendingPathComponent("tmux").path)
     }
 }
+#endif

@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 
 /// The per-user launchd service that keeps `remote-agent run` alive (M6). Runs while the user is logged in, restarts
@@ -11,16 +13,20 @@ public struct LaunchAgent: Equatable {
     /// Absolute path of tmux, because launchd does not load the user's shell PATH.
     public var tmux: String?
     public var program: [String]
+    /// Folder the session's program starts in. Nil: the agent's working directory (the home folder under launchd).
+    public var directory: String?
     public var stateDirectory: URL?
     public var home: URL
 
     public init(deviceID: String, sessionID: String, executable: String, tmux: String?, program: [String],
-                stateDirectory: URL? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+                directory: String? = nil, stateDirectory: URL? = nil,
+                home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.deviceID = deviceID
         self.sessionID = sessionID
         self.executable = executable
         self.tmux = tmux
         self.program = program
+        self.directory = directory
         self.stateDirectory = stateDirectory
         self.home = home
     }
@@ -32,6 +38,7 @@ public struct LaunchAgent: Equatable {
     public var arguments: [String] {
         var arguments = [executable, "run", "--device-id", deviceID, "--session", sessionID]
         if let tmux { arguments += ["--tmux", tmux] } else { arguments.append("--no-tmux") }
+        if let directory { arguments += ["--cwd", directory] }
         if !program.isEmpty { arguments += ["--"] + program }
         return arguments
     }
@@ -48,6 +55,8 @@ public struct LaunchAgent: Equatable {
             // A crash loop (for example a missing token) retries every 30 s instead of spinning.
             "ThrottleInterval": 30,
             "ProcessType": "Interactive",
+            // launchd starts in /. A new tmux session starts in the agent's directory unless --cwd says otherwise.
+            "WorkingDirectory": directory ?? home.path,
             "StandardOutPath": logURL.path,
             "StandardErrorPath": logURL.path,
             "EnvironmentVariables": environment,
@@ -90,3 +99,4 @@ public struct LaunchAgent: Equatable {
 public enum LaunchAgentError: Error, Equatable {
     case launchctl(Int32)
 }
+#endif

@@ -1,9 +1,17 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import XCTest
 import RemoteCore
 @testable import AgentKit
 
 /// Needs tmux (pinned in mise.toml). Skipped when it is not installed.
 final class TmuxTests: XCTestCase {
+    /// tmux refuses to attach without TERM ("terminal does not support clear"). CI has none; the agent sets it in
+    /// `prepareEnvironment`, and the PTY child inherits this process's environment.
+    override func setUp() {
+        setenv("TERM", "xterm-256color", 1)
+    }
+
     private final class Screen {
         private let lock = NSLock()
         private var bytes = Data()
@@ -34,6 +42,24 @@ final class TmuxTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition(), Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(condition(), message)
+    }
+
+    func testSessionStartsInTheGivenFolder() throws {
+        guard let executable = Tmux.find() else { throw XCTSkip("tmux not installed") }
+        let state = URL(fileURLWithPath: "/tmp/rt-\(UUID().uuidString.prefix(8))")
+        let folder = state.appendingPathComponent("work folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: state) }
+        let tmux = try Tmux(executable: executable, stateDirectory: state)
+        defer { tmux.killServer() }
+        let marker = state.appendingPathComponent("pwd.txt")
+        XCTAssertNil(tmux.ensureSession(sessionID: "cwd", program: ["/bin/sh", "-c", "pwd -P > '\(marker.path)'; sleep 5"],
+                                        directory: folder.path))
+        let deadline = Date().addingTimeInterval(5)
+        while FileManager.default.contents(atPath: marker.path)?.isEmpty ?? true, Date() < deadline { usleep(20_000) }
+        let written = String(decoding: FileManager.default.contents(atPath: marker.path) ?? Data(), as: UTF8.self)
+        // /tmp is a symlink to /private/tmp, and pwd -P prints the real path.
+        XCTAssertTrue(written.trimmingCharacters(in: .newlines).hasSuffix(folder.path), written)
     }
 
     func testShellStateSurvivesAgentRestart() async throws {
@@ -91,3 +117,4 @@ final class TmuxTests: XCTestCase {
         await phoneTask.value
     }
 }
+#endif

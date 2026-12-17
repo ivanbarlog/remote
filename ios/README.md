@@ -59,3 +59,20 @@ SIMCTL_CHILD_REMOTE_OPEN_DEVICE=mac1 xcrun simctl launch booted sk.barlog.remote
 | `TerminalSurface.swift` | The only SwiftTerm code (ADR-005): feeds output, sends keys and size |
 | `PairView.swift`, `QRScanner.swift` | QR scan or paste, token redeem through `HTTPPairingClient` |
 | `SessionView.swift`, `DeviceListView.swift` | Screens |
+
+## Mac menu bar app (RemoteMac)
+
+`make mac-app` installs `remote-agent` to `~/.local/bin` (signed with your Apple Development certificate when there is
+one, so the Keychain's "Always Allow" survives rebuilds) and `Remote for Mac.app` to `~/Applications`.
+
+The app drives the CLI and owns no session itself:
+
+- First run: a form for `remote-agent login` (device id, IoT endpoint, authorizer, pairing URL, agent token).
+- Add folder: `service install --session <folder name> --cwd <folder>`, a launchd service with a tmux session started
+  in that folder. It keeps running when the app quits.
+- The QR code: `pair --session <folder> --json`, replaced 5 seconds before it expires, while the menu is open. It
+  switches to "iPhone paired" when the allow list grows. Scanning a second folder's code on a paired iPhone only adds
+  that session.
+- Trash: `service uninstall --end`, which also ends the tmux session.
+
+tmux is not bundled: the agent finds it on PATH, in Homebrew or in mise.

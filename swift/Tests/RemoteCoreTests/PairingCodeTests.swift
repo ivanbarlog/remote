@@ -18,6 +18,16 @@ final class PairingCodeTests: XCTestCase {
         XCTAssertThrowsError(try PairingCode(uri: plain))
     }
 
+    func testSessionIsOptionalAndValidated() throws {
+        let code = PairingCode(host: "h", authorizer: "a", deviceID: "d", agentKey: Data(count: 32), secret: Data(count: 32),
+                               sessionID: "projects-remote")
+        XCTAssertTrue(code.uri.contains("session=projects-remote"))
+        XCTAssertEqual(try PairingCode(uri: code.uri).sessionID, "projects-remote")
+        let without = PairingCode(host: "h", authorizer: "a", deviceID: "d", agentKey: Data(count: 32), secret: Data(count: 32))
+        XCTAssertNil(try PairingCode(uri: without.uri).sessionID)
+        XCTAssertThrowsError(try PairingCode(uri: without.uri + "&session=a/b"))
+    }
+
     func testRedeemKeyIsDerivedAndHashedLikeTheServer() {
         let secret = Data(repeating: 0x42, count: 32)
         let key = PairingKeys.redeemKey(secret: secret)
