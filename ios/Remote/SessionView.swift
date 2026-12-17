@@ -58,12 +58,15 @@ private struct TerminalSessionView: View {
     @State private var controller: SessionController?
     @State private var surface: TerminalSurface?
     @State private var setupError: String?
+    @AppStorage("keysMode") private var keysMode = false
 
     var body: some View {
         VStack(spacing: 0) {
             if let surface, let controller {
                 StatusBar(status: controller.status, lostOutput: controller.lostOutput)
-                TerminalRepresentable(surface: surface)
+                TerminalRepresentable(surface: surface, keysMode: keysMode)
+                Composer(controller: controller, keysMode: $keysMode)
+                    .onChange(of: keysMode) { _, keys in surface.setKeyboard(keys) }
             } else if let setupError {
                 ContentUnavailableView("Cannot start the session", systemImage: "exclamationmark.triangle", description: Text(setupError))
             } else {
@@ -98,6 +101,75 @@ private struct TerminalSessionView: View {
         } catch {
             setupError = "\(error.localizedDescription)"
         }
+    }
+}
+
+/// Line mode (default): text is edited on the phone, with no round trip per key, and sent with Enter as one message.
+/// Keys mode: the terminal's keyboard sends each key, for menus and full-screen programs. The buttons send the keys
+/// that kiro-cli needs most in line mode.
+private struct Composer: View {
+    let controller: SessionController
+    @Binding var keysMode: Bool
+
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if !keysMode {
+                HStack(spacing: 6) {
+                    TextField("Type a line, Enter sends it", text: $text, axis: .vertical)
+                        .lineLimit(1...4)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.body.monospaced())
+                        .focused($focused)
+                        .submitLabel(.send)
+                        .onSubmit(sendLine)
+                        .textFieldStyle(.roundedBorder)
+                    Button(action: sendLine) { Image(systemName: "return") }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityLabel("Send line")
+                }
+            }
+            HStack(spacing: 4) {
+                if !keysMode {
+                    key("esc", "\u{1B}")
+                    key("tab", "\t")
+                    key("^C", "\u{03}")
+                    key("↑", "\u{1B}[A")
+                    key("↓", "\u{1B}[B")
+                }
+                Spacer()
+                Button {
+                    keysMode.toggle()
+                    focused = !keysMode
+                } label: {
+                    Label(keysMode ? "Line" : "Keys", systemImage: keysMode ? "text.cursor" : "keyboard")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityHint(keysMode ? "Type whole lines on the phone" : "Send every key as you type")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+
+    private func key(_ title: String, _ sequence: String) -> some View {
+        Button(title) { controller.send(Data(sequence.utf8)) }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .font(.caption.monospaced())
+    }
+
+    /// Multi-line text goes as typed lines: each newline becomes Enter.
+    private func sendLine() {
+        let line = text.replacingOccurrences(of: "\n", with: "\r")
+        text = ""
+        controller.sendLine(line)
+        focused = true
     }
 }
 

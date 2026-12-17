@@ -19,6 +19,11 @@ final class TerminalSurface: NSObject, TerminalViewDelegate {
         controller.attach(self)
     }
 
+    /// Shows or hides the terminal's own keyboard (keys mode).
+    func setKeyboard(_ visible: Bool) {
+        if visible { _ = view.becomeFirstResponder() } else { _ = view.resignFirstResponder() }
+    }
+
     func feed(_ bytes: Data) {
         view.feed(byteArray: ArraySlice(bytes))
     }
@@ -47,10 +52,13 @@ final class TerminalSurface: NSObject, TerminalViewDelegate {
 
 struct TerminalRepresentable: UIViewRepresentable {
     let surface: TerminalSurface
+    /// Keys mode: the terminal takes the keyboard and sends every key. Line mode leaves it to the composer.
+    let keysMode: Bool
 
     func makeUIView(context: Context) -> TerminalView {
         let view = surface.view
-        DispatchQueue.main.async { _ = view.becomeFirstResponder() }
+        let keys = keysMode
+        DispatchQueue.main.async { if keys { _ = view.becomeFirstResponder() } }
         return view
     }
 

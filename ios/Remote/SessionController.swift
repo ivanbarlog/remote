@@ -26,6 +26,8 @@ final class SessionController {
     private var size: (rows: UInt16, cols: UInt16) = (24, 80)
     private weak var surface: TerminalSurface?
     private let onPaired: () -> Void
+    private var pendingInput = Data()
+    private var sender: Task<Void, Never>?
 
     init(device: Device, token: String, key: NoiseKeyPair, pairingSecret: Data?, onPaired: @escaping () -> Void) throws {
         self.device = device
@@ -56,8 +58,24 @@ final class SessionController {
         if !isFinal { status = .idle }
     }
 
+    /// Sends input in order. Bytes typed while a publish is in flight are batched into the next frame, so a burst of
+    /// keys costs one MQTT message instead of one each, without waiting for a timer.
     func send(_ bytes: Data) {
-        Task { [link] in await link.send(bytes) }
+        pendingInput.append(bytes)
+        guard sender == nil else { return }
+        sender = Task { [weak self] in
+            while let self, !self.pendingInput.isEmpty {
+                let batch = self.pendingInput
+                self.pendingInput.removeAll()
+                await self.link.send(batch)
+            }
+            self?.sender = nil
+        }
+    }
+
+    /// A line typed in the composer: the text and Enter, as one frame.
+    func sendLine(_ text: String) {
+        send(Data(text.utf8) + Data([0x0D]))
     }
 
     func resize(rows: Int, cols: Int) {
