@@ -104,7 +104,8 @@ private struct TerminalSessionView: View {
     }
 }
 
-/// Line mode (default): text is edited on the phone, with no round trip per key, and sent with Enter as one message.
+/// Line mode (default): text is edited on the phone, with no round trip per key. Return adds a line, the send button
+/// sends everything as one message and presses Enter.
 /// Keys mode: the terminal's keyboard sends each key, for menus and full-screen programs. The buttons send the keys
 /// that kiro-cli needs most in line mode.
 private struct Composer: View {
@@ -118,18 +119,17 @@ private struct Composer: View {
         VStack(spacing: 6) {
             if !keysMode {
                 HStack(spacing: 6) {
-                    TextField("Type a line, Enter sends it", text: $text, axis: .vertical)
-                        .lineLimit(1...4)
+                    // A vertical TextField without onSubmit inserts a newline on Return.
+                    TextField("Message, Return adds a line", text: $text, axis: .vertical)
+                        .lineLimit(1...6)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.body.monospaced())
                         .focused($focused)
-                        .submitLabel(.send)
-                        .onSubmit(sendLine)
                         .textFieldStyle(.roundedBorder)
-                    Button(action: sendLine) { Image(systemName: "return") }
+                    Button(action: sendText) { Image(systemName: "arrow.up") }
                         .buttonStyle(.borderedProminent)
-                        .accessibilityLabel("Send line")
+                        .accessibilityLabel("Send")
                 }
             }
             HStack(spacing: 4) {
@@ -164,11 +164,11 @@ private struct Composer: View {
             .font(.caption.monospaced())
     }
 
-    /// Multi-line text goes as typed lines: each newline becomes Enter.
-    private func sendLine() {
-        let line = text.replacingOccurrences(of: "\n", with: "\r")
+    /// Empty text still sends Enter, to confirm a prompt.
+    private func sendText() {
+        let message = text
         text = ""
-        controller.sendLine(line)
+        controller.sendText(message)
         focused = true
     }
 }
