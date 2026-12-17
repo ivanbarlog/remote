@@ -53,13 +53,26 @@ public final class ReliableChannel {
     private var unackedCount = 0
     private var resyncPending = false
 
+    /// MQTT QoS 0 may drop any frame, including the last one before a pause, an ack or a resync hello. Without a
+    /// timer nothing would ever ask again and output would stall until the next reconnect. `probe()` asks again.
+    private let probeAfter: TimeInterval
+    private let now: () -> Date
+    /// When unacked output was last acknowledged (or the buffer went from empty to non-empty).
+    private var ackProgressAt = Date.distantPast
+    private var lastProbeAt = Date.distantPast
+    private var resyncSentAt = Date.distantPast
+
     /// - Parameters:
     ///   - replayLimit: maximum bytes of unacked `data` kept for replay.
     ///   - ackEvery: send an ack after this many accepted frames. `pendingAck()` covers the idle case.
-    public init(replayLimit: Int = defaultReplayLimit, ackEvery: Int = 16, caps: [String] = []) {
+    ///   - probeAfter: seconds without ack progress (or without an answer to a resync) before `probe()` sends a hello.
+    public init(replayLimit: Int = defaultReplayLimit, ackEvery: Int = 16, caps: [String] = [],
+                probeAfter: TimeInterval = 3, now: @escaping () -> Date = Date.init) {
         self.replayLimit = replayLimit
         self.ackEvery = max(1, ackEvery)
         self.caps = caps
+        self.probeAfter = probeAfter
+        self.now = now
         epoch = String(UInt64.random(in: .min ... .max), radix: 16)
     }
 
@@ -73,6 +86,7 @@ public final class ReliableChannel {
         message.seq = nextSeq
         message.data = bytes
         nextSeq += 1
+        if buffer.isEmpty { ackProgressAt = now() }
         buffer.append(message)
         bufferBytes += bytes.count
         while bufferBytes > replayLimit, buffer.count > 1 {
@@ -90,6 +104,23 @@ public final class ReliableChannel {
     public func pendingAck() -> Message? {
         lock.lock(); defer { lock.unlock() }
         return takeAck()
+    }
+
+    /// A hello to send when the peer has not acked our output for `probeAfter`, or has not answered our resync.
+    /// The peer answers with its position and we replay what it lacks (see `receiveHello`); it replays to us too.
+    /// Called on a timer. Returns nil when nothing is outstanding.
+    public func probe() -> Message? {
+        lock.lock(); defer { lock.unlock() }
+        let time = now()
+        if resyncPending, time.timeIntervalSince(resyncSentAt) >= probeAfter {
+            resyncSentAt = time
+            return hello(reply: false)
+        }
+        guard !buffer.isEmpty, time.timeIntervalSince(ackProgressAt) >= probeAfter,
+              time.timeIntervalSince(lastProbeAt) >= probeAfter
+        else { return nil }
+        lastProbeAt = time
+        return hello(reply: false)
     }
 
     /// Frames still unacked by the peer, oldest first.
@@ -119,6 +150,7 @@ public final class ReliableChannel {
         guard message.seq == lastReceived + 1 else {
             if !resyncPending {
                 resyncPending = true
+                resyncSentAt = now()
                 result.outgoing.append(hello(reply: true))
             }
             return
@@ -202,9 +234,12 @@ public final class ReliableChannel {
     }
 
     private func trim(through seq: UInt64) {
+        var trimmed = false
         while let first = buffer.first, first.seq <= seq {
             bufferBytes -= first.data.count
             buffer.removeFirst()
+            trimmed = true
         }
+        if trimmed { ackProgressAt = now() }
     }
 }

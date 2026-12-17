@@ -134,6 +134,7 @@ public final class SessionLink {
                 try? await Task.sleep(nanoseconds: UInt64(self.config.ackInterval * 1e9))
                 if let retry = self.config.security?.handshakeRetry() { await self.publish(retry, plain: true) }
                 if let ack = self.channel.pendingAck() { await self.publish(ack) }
+                if let probe = self.channel.probe() { await self.publish(probe) }
             }
         }
         await machine.run()

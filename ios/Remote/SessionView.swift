@@ -65,7 +65,7 @@ private struct TerminalSessionView: View {
             if let surface, let controller {
                 StatusBar(status: controller.status, lostOutput: controller.lostOutput)
                 TerminalRepresentable(surface: surface, keysMode: keysMode)
-                Composer(controller: controller, keysMode: $keysMode)
+                Composer(controller: controller, keysMode: $keysMode, hideTerminalKeyboard: { surface.setKeyboard(false) })
                     .onChange(of: keysMode) { _, keys in surface.setKeyboard(keys) }
             } else if let setupError {
                 ContentUnavailableView("Cannot start the session", systemImage: "exclamationmark.triangle", description: Text(setupError))
@@ -111,6 +111,7 @@ private struct TerminalSessionView: View {
 private struct Composer: View {
     let controller: SessionController
     @Binding var keysMode: Bool
+    let hideTerminalKeyboard: () -> Void
 
     @State private var text = ""
     @FocusState private var focused: Bool
@@ -141,6 +142,15 @@ private struct Composer: View {
                     key("↓", "\u{1B}[B")
                 }
                 Spacer()
+                Button {
+                    focused = false
+                    hideTerminalKeyboard()
+                } label: {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Hide keyboard")
                 Button {
                     keysMode.toggle()
                     focused = !keysMode
