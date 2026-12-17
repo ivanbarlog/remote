@@ -53,6 +53,8 @@ public struct LaunchAgent: Equatable {
             // A crash loop (for example a missing token) retries every 30 s instead of spinning.
             "ThrottleInterval": 30,
             "ProcessType": "Interactive",
+            // launchd starts in /. A new tmux session starts in the agent's directory unless --cwd says otherwise.
+            "WorkingDirectory": directory ?? home.path,
             "StandardOutPath": logURL.path,
             "StandardErrorPath": logURL.path,
             "EnvironmentVariables": environment,

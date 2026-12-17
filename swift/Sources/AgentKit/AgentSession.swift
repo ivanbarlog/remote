@@ -12,10 +12,14 @@ public final class AgentSession {
     private let pty: PTY
     private let link: SessionLink
 
-    public init(pty: PTY, link: SessionLink, onRedraw: (() -> Void)? = nil) {
+    /// `inputFilter` rewrites phone input before the PTY sees it (`TerminalReplies.strip` under tmux).
+    public init(pty: PTY, link: SessionLink, onRedraw: (() -> Void)? = nil, inputFilter: ((Data) -> Data)? = nil) {
         self.pty = pty
         self.link = link
-        link.onData = { [pty] bytes in pty.write(bytes) }
+        link.onData = { [pty] bytes in
+            let input = inputFilter?(bytes) ?? bytes
+            if !input.isEmpty { pty.write(input) }
+        }
         link.onControl = { [pty] message in
             if message.kind == .resize { try? pty.resize(rows: message.rows, cols: message.cols) }
             guard message.kind == .signal else { return }

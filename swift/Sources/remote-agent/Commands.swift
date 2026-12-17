@@ -122,7 +122,12 @@ func service() -> Never {
         print("installed \(agent.label)\n  plist: \(agent.plistURL.path)\n  log:   \(agent.logURL.path)")
     case "uninstall":
         do { try agent.uninstall() } catch { fail("cannot uninstall: \(error)") }
-        print("uninstalled \(agent.label). The tmux session keeps running until you end it.")
+        if options.end, let tmux, let server = try? Tmux(executable: tmux, stateDirectory: stateDirectory) {
+            server.killSession(options.sessionID)
+            print("uninstalled \(agent.label) and ended tmux session \(Tmux.sessionName(options.sessionID)).")
+        } else {
+            print("uninstalled \(agent.label). The tmux session keeps running until you end it.")
+        }
     default:
         print("\(agent.label): \(agent.isLoaded ? "loaded" : "not loaded")\n  log: \(agent.logURL.path)")
     }

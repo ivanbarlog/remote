@@ -13,3 +13,4 @@ ios/Remote.xcodeproj/
 swift/.swiftpm/
 ios/Local.xcconfig
 ios/build/
+ios/build-mac/

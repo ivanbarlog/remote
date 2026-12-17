@@ -14,6 +14,7 @@ final class ServiceTests: XCTestCase {
             "--tmux", "/opt/homebrew/bin/tmux", "--", "kiro-cli",
         ])
         XCTAssertEqual(plist["KeepAlive"] as? Bool, true)
+        XCTAssertEqual(plist["WorkingDirectory"] as? String, "/Users/someone", "not /, where launchd starts")
         XCTAssertEqual(plist["RunAtLoad"] as? Bool, true)
         XCTAssertEqual(plist["StandardErrorPath"] as? String, "/Users/someone/Library/Logs/remote-agent/mac1-main.log")
         let text = String(decoding: try agent.plist(), as: UTF8.self)

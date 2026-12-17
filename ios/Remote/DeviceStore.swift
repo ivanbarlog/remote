@@ -191,10 +191,20 @@ struct LiveDeviceStorage: DeviceStorage {
     }
 }
 
-/// The phone's Noise static key. On a device every read needs Face ID, Touch ID or the passcode (ADR-004).
-/// The simulator has no passcode, so it skips that.
+/// The phone's Noise static key. On a device every Keychain read needs Face ID, Touch ID or the passcode (ADR-004),
+/// so the key is read once per app launch and kept in memory. The simulator has no passcode, so it skips that.
+@MainActor
 enum PhoneIdentity {
+    private static var cached: NoiseKeyPair?
+
     static func load() throws -> NoiseKeyPair {
+        if let cached { return cached }
+        let key = try readKeychain()
+        cached = key
+        return key
+    }
+
+    private static func readKeychain() throws -> NoiseKeyPair {
         #if targetEnvironment(simulator)
         let presence = false
         #else

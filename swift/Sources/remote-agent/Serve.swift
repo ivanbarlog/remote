@@ -55,7 +55,7 @@ func serve() async -> Never {
         session = AgentSession(pty: pty, link: link, onRedraw: {
             guard let tmux, let terminal else { return }
             tmux.redraw(terminal: terminal)
-        })
+        }, inputFilter: tmux == nil ? nil : TerminalReplies.strip)
     } catch {
         fail("\(error)")
     }

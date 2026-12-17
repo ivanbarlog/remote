@@ -15,6 +15,7 @@ struct Options {
     var noTmux = false
     var directory: String?
     var json = false
+    var end = false
     var program: [String] = []
 }
 
@@ -55,6 +56,7 @@ func parse(_ arguments: [String]) -> Options {
         case "--tmux": options.tmux = value()
         case "--no-tmux": options.noTmux = true
         case "--json": options.json = true
+        case "--end": options.end = true
         case "--cwd":
             let path = URL(fileURLWithPath: value()).standardizedFileURL.path
             var isDirectory: ObjCBool = false
@@ -87,7 +89,8 @@ let usage = """
               Serves one session. The command (default $SHELL) runs in tmux session remote-<session>, which outlives
               the agent, starting in DIR. Ctrl-C or SIGTERM detaches and leaves it running.
       service install|uninstall|status --device-id ID --session ID [--cwd DIR] [-- command...]
-              A launchd agent that keeps `run` alive while you are logged in.
+              A launchd agent that keeps `run` alive while you are logged in. `uninstall --end` also ends the tmux
+              session and everything running in it.
       phones  --device-id ID
       revoke  --device-id ID --phone FINGERPRINT     removes the phone and revokes its IoT tokens
 
