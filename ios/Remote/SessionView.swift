@@ -65,7 +65,7 @@ private struct TerminalSessionView: View {
             if let surface, let controller {
                 StatusBar(status: controller.status, lostOutput: controller.lostOutput)
                 TerminalRepresentable(surface: surface, keysMode: keysMode)
-                Composer(controller: controller, keysMode: $keysMode, hideTerminalKeyboard: { surface.setKeyboard(false) })
+                Composer(controller: controller, keysMode: $keysMode, setTerminalKeyboard: surface.setKeyboard)
                     .onChange(of: keysMode) { _, keys in surface.setKeyboard(keys) }
             } else if let setupError {
                 ContentUnavailableView("Cannot start the session", systemImage: "exclamationmark.triangle", description: Text(setupError))
@@ -111,9 +111,11 @@ private struct TerminalSessionView: View {
 private struct Composer: View {
     let controller: SessionController
     @Binding var keysMode: Bool
-    let hideTerminalKeyboard: () -> Void
+    let setTerminalKeyboard: (Bool) -> Void
 
     @State private var text = ""
+    /// Follows the system keyboard, however it was shown or hidden.
+    @State private var keyboardShown = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -142,15 +144,12 @@ private struct Composer: View {
                     key("↓", "\u{1B}[B")
                 }
                 Spacer()
-                Button {
-                    focused = false
-                    hideTerminalKeyboard()
-                } label: {
-                    Image(systemName: "keyboard.chevron.compact.down")
+                Button(action: toggleKeyboard) {
+                    Image(systemName: keyboardShown ? "keyboard.chevron.compact.down" : "keyboard")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .accessibilityLabel("Hide keyboard")
+                .accessibilityLabel(keyboardShown ? "Hide keyboard" : "Show keyboard")
                 Button {
                     keysMode.toggle()
                     focused = !keysMode
@@ -165,6 +164,20 @@ private struct Composer: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(.bar)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardShown = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardShown = false }
+    }
+
+    /// Line mode shows the composer's keyboard, keys mode the terminal's.
+    private func toggleKeyboard() {
+        if keyboardShown {
+            focused = false
+            setTerminalKeyboard(false)
+        } else if keysMode {
+            setTerminalKeyboard(true)
+        } else {
+            focused = true
+        }
     }
 
     private func key(_ title: String, _ sequence: String) -> some View {
