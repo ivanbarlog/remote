@@ -27,6 +27,8 @@ final class SessionController {
     private weak var surface: TerminalSurface?
     private let onPaired: () -> Void
     private var pendingInput = Data()
+    /// Set on every (re)connection. The first hello after it asks the agent for a full screen.
+    private var needsRedraw = true
     private var sender: Task<Void, Never>?
 
     init(device: Device, token: String, key: NoiseKeyPair, pairingSecret: Data?, onPaired: @escaping () -> Void) throws {
@@ -135,15 +137,32 @@ final class SessionController {
     }
 
     /// The agent answered after a successful handshake: the pairing is done and the session is live.
+    ///
+    /// After a (re)connection the phone's screen may be stale or empty: the app was relaunched, the session view
+    /// was reopened, or output was missed while the phone was locked. So it sends its size and then asks tmux to
+    /// repaint, in that order, so the repaint has the phone's size.
     private func peerReady() {
         onPaired()
-        sendSize()
+        var resize = Message(kind: .resize)
+        resize.rows = size.rows
+        resize.cols = size.cols
+        let redraw = needsRedraw
+        needsRedraw = false
+        Task { [link] in
+            await link.sendControl(resize)
+            guard redraw else { return }
+            var message = Message(kind: .signal)
+            message.signal = "REDRAW"
+            await link.sendControl(message)
+        }
     }
 
     private func apply(_ state: SessionState) {
         guard !isFinal else { return }
         switch state {
-        case .connected: status = .connected
+        case .connected:
+            if status != .connected { needsRedraw = true }
+            status = .connected
         case .connecting: status = status == .idle ? .connecting : .reconnecting
         case .backoff, .disconnected: status = .reconnecting
         case .closed: break
