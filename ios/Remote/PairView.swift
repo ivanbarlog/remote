@@ -15,6 +15,10 @@ struct PairView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // First, so the error is visible above the camera view.
+                if let message {
+                    Section { Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                }
                 if QRScanner.isAvailable {
                     Section("Scan the code from your Mac") {
                         QRScanner { code in pair(code) }
@@ -34,9 +38,6 @@ struct PairView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     Text("Used when the code names no session. Codes from the Mac app do.").font(.footnote).foregroundStyle(.secondary)
-                }
-                if let message {
-                    Section { Text(message).foregroundStyle(.red) }
                 }
             }
             .navigationTitle("Pair a Mac")
