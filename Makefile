@@ -1,4 +1,4 @@
-.PHONY: build test swift-build swift-test infra-build infra-test ios-project ios-build ios-test
+.PHONY: build test swift-build swift-test infra-build infra-test ios-project ios-build ios-test ios-signing ios-device
 
 HAVE_SWIFT := $(shell command -v swift 2>/dev/null)
 HAVE_BUN := $(shell command -v bun 2>/dev/null)
@@ -48,3 +48,21 @@ ios-build: ios-project
 
 ios-test: ios-project
 	cd ios && xcodebuild test -project Remote.xcodeproj -scheme Remote -destination "platform=iOS Simulator,name=$${IOS_SIMULATOR:-iPhone 16}" $(IOS_FLAGS)
+
+# Writes ios/Local.xcconfig with your team id. TEAM=ABCDE12345 sets it; without TEAM it reads the
+# team (OU) of the first "Apple Development" certificate in your keychain.
+ios-signing:
+	@team="$(TEAM)"; \
+	if [ -z "$$team" ]; then \
+	  team=$$(security find-certificate -c "Apple Development" -p 2>/dev/null | openssl x509 -noout -subject -nameopt multiline 2>/dev/null | awk -F' = ' '/organizationalUnitName/{print $$2; exit}'); \
+	fi; \
+	if [ -z "$$team" ]; then echo "No Apple Development certificate yet. Pick your Personal Team once in Xcode (Signing & Capabilities), or pass TEAM=..."; exit 1; fi; \
+	printf 'DEVELOPMENT_TEAM = %s\n' "$$team" > ios/Local.xcconfig; \
+	echo "ios/Local.xcconfig: DEVELOPMENT_TEAM = $$team"
+
+# Builds for and installs on a connected iPhone. DEVICE is the id from `xcrun devicectl list devices`.
+IOS_DERIVED := ios/build
+ios-device: ios-project
+	@test -n "$(DEVICE)" || { echo "set DEVICE=<id> (xcrun devicectl list devices)"; exit 1; }
+	cd ios && xcodebuild build -project Remote.xcodeproj -scheme Remote -configuration Debug -destination "id=$(DEVICE)" -derivedDataPath build -allowProvisioningUpdates $(IOS_FLAGS)
+	xcrun devicectl device install app --device "$(DEVICE)" $(IOS_DERIVED)/Build/Products/Debug-iphoneos/Remote.app

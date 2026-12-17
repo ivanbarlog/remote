@@ -11,9 +11,24 @@ make ios-build     # builds for the iOS Simulator
 make ios-test      # runs RemoteTests; IOS_SIMULATOR="iPhone 16" picks the simulator
 ```
 
-`Remote.xcodeproj` is generated and not committed. To run on a phone, set `DEVELOPMENT_TEAM` in `project.yml` (setting the
-team in Xcode is lost on the next `make ios-project`). Simulator builds are signed locally without a team, because an unsigned
+`Remote.xcodeproj` is generated and not committed. Simulator builds are signed locally without a team, because an unsigned
 app gets no Keychain access.
+
+### Running on an iPhone
+
+A free Apple ID (Personal Team) is enough. The app then expires after 7 days; run it from Xcode again to renew it.
+
+1. Xcode, Settings, Accounts: add your Apple ID.
+2. Connect the iPhone by cable, unlock it and tap Trust. Developer Mode only appears in Settings, Privacy & Security after
+   the phone has been connected to Xcode.
+3. `make ios-project`, open `ios/Remote.xcodeproj`, target Remote, Signing & Capabilities, pick your Personal Team. Xcode
+   creates the signing certificate.
+4. `make ios-signing` saves the team id to the gitignored `ios/Local.xcconfig` (or `make ios-signing TEAM=ABCDE12345`),
+   so it survives `make ios-project`. Do not put it in `project.yml`.
+5. Settings, Privacy & Security, Developer Mode: on, restart, confirm.
+6. Run from Xcode, or `make ios-device DEVICE=<id from xcrun devicectl list devices>`.
+7. The first launch is refused until you trust the developer: Settings, General, VPN & Device Management, your Apple ID,
+   Trust.
 
 ### Driving the simulator without tapping
 

@@ -5,6 +5,10 @@ options:
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
+# DEVELOPMENT_TEAM comes from Signing.xcconfig, which includes the gitignored Local.xcconfig.
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
 packages:
   RemoteCore:
     path: ../swift
@@ -16,8 +20,6 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    # Set your Apple team id here to run on a device (Xcode, Settings, Accounts).
-    DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
     # Simulator builds sign locally without a team. Unsigned apps get no Keychain access (errSecMissingEntitlement).
     "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
