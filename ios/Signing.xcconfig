@@ -1,0 +1,4 @@
+// Device signing. Put your team id in ios/Local.xcconfig (gitignored), or run `make ios-signing`:
+//   DEVELOPMENT_TEAM = ABCDE12345
+// A free Apple ID works: Xcode, Settings, Accounts, then the "Personal Team" id.
+#include? "Local.xcconfig"
