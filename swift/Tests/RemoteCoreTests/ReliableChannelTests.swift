@@ -66,6 +66,27 @@ final class ReliableChannelTests: XCTestCase {
         XCTAssertEqual(deliver(replay.outgoing, to: phone).payloads.map { String(decoding: $0, as: UTF8.self) }, ["a", "b", "c"])
     }
 
+    func testProbesBackOffWhileThePeerIsAwayAndResetWhenItAnswers() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let agent = ReliableChannel(probeAfter: 3, now: { clock })
+        let phone = ReliableChannel()
+        introduce(agent, phone)
+        _ = agent.send(Data("a".utf8)) // the phone is locked
+        var sent: [TimeInterval] = []
+        for second in 0...200 {
+            clock = Date(timeIntervalSince1970: TimeInterval(second))
+            if agent.probe() != nil { sent.append(TimeInterval(second)) }
+        }
+        XCTAssertEqual(sent, [3, 9, 21, 45, 93, 153], "3 s, then doubling up to a minute")
+        _ = agent.receive(phone.makeHello(reply: true)) // the phone is back but has still not acked
+        clock = Date(timeIntervalSince1970: 300)
+        XCTAssertNotNil(agent.probe())
+        clock = Date(timeIntervalSince1970: 303)
+        XCTAssertNil(agent.probe(), "the next probe is 6 s later, not a minute")
+        clock = Date(timeIntervalSince1970: 306)
+        XCTAssertNotNil(agent.probe())
+    }
+
     func testNoProbeWhenEverythingIsAcked() {
         var clock = Date(timeIntervalSince1970: 0)
         let agent = ReliableChannel(probeAfter: 3, now: { clock })

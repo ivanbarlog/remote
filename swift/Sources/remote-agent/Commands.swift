@@ -106,6 +106,42 @@ func pair() async throws {
     }
 }
 
+/// IoT Core messaging in eu-central-1, first billion messages a month (AWS price list). Connection minutes
+/// ($0.096 per million) are left out: they are well under a cent a month per device.
+let pricePerMillionMessages = 1.20
+
+@MainActor
+func showStats() {
+    let rows = StatsLog.all(stateDirectory: stateDirectory, deviceID: options.deviceID)
+    guard !rows.isEmpty else {
+        print("no stats yet for \(options.deviceID). A running agent writes them once a minute.")
+        return
+    }
+    func megabytes(_ bytes: Int) -> String { String(format: "%.2f MB", Double(bytes) / 1_048_576) }
+    print("day         session           out msgs   in msgs    out        in         billed   probes  connects")
+    var month: [String: Int] = [:]
+    for row in rows {
+        let stats = row.stats
+        let billed = stats.billedOut + stats.billedIn
+        month[String(row.day.prefix(7)), default: 0] += billed
+        print([
+            row.day, row.session.padding(toLength: 16, withPad: " ", startingAt: 0),
+            String(stats.publishesOut).padding(toLength: 9, withPad: " ", startingAt: 0),
+            String(stats.messagesIn).padding(toLength: 9, withPad: " ", startingAt: 0),
+            megabytes(stats.bytesOut).padding(toLength: 10, withPad: " ", startingAt: 0),
+            megabytes(stats.bytesIn).padding(toLength: 10, withPad: " ", startingAt: 0),
+            String(billed).padding(toLength: 8, withPad: " ", startingAt: 0),
+            String(stats.probes).padding(toLength: 7, withPad: " ", startingAt: 0),
+            String(stats.connects),
+        ].joined(separator: "  "))
+    }
+    for (key, billed) in month.sorted(by: { $0.key < $1.key }) {
+        print("\(key): \(billed) billed messages, about $\(String(format: "%.4f", Double(billed) * pricePerMillionMessages / 1e6))")
+    }
+    print("Counts this Mac's side only. The phone's messages are counted here as they arrive; IoT bills each one twice")
+    print("(publish in, delivery out), so the AWS bill is about twice the billed column.")
+}
+
 @MainActor
 func service() -> Never {
     guard Topic.isSafeID(options.sessionID) else { fail("--session is required and must match [A-Za-z0-9_-]{1,128}") }

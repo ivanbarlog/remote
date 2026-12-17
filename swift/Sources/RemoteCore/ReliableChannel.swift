@@ -61,6 +61,10 @@ public final class ReliableChannel {
     private var ackProgressAt = Date.distantPast
     private var lastProbeAt = Date.distantPast
     private var resyncSentAt = Date.distantPast
+    /// Doubles after each unanswered probe, up to `maxProbeInterval`, so a peer that is away (a locked phone) costs a
+    /// probe a minute, not one every few seconds. Anything from the peer resets it.
+    private var probeInterval: TimeInterval
+    public static let maxProbeInterval: TimeInterval = 60
 
     /// - Parameters:
     ///   - replayLimit: maximum bytes of unacked `data` kept for replay.
@@ -72,6 +76,7 @@ public final class ReliableChannel {
         self.ackEvery = max(1, ackEvery)
         self.caps = caps
         self.probeAfter = probeAfter
+        probeInterval = probeAfter
         self.now = now
         epoch = String(UInt64.random(in: .min ... .max), radix: 16)
     }
@@ -112,14 +117,16 @@ public final class ReliableChannel {
     public func probe() -> Message? {
         lock.lock(); defer { lock.unlock() }
         let time = now()
-        if resyncPending, time.timeIntervalSince(resyncSentAt) >= probeAfter {
+        if resyncPending, time.timeIntervalSince(resyncSentAt) >= probeInterval {
             resyncSentAt = time
+            backOff()
             return hello(reply: false)
         }
         guard !buffer.isEmpty, time.timeIntervalSince(ackProgressAt) >= probeAfter,
-              time.timeIntervalSince(lastProbeAt) >= probeAfter
+              time.timeIntervalSince(lastProbeAt) >= probeInterval
         else { return nil }
         lastProbeAt = time
+        backOff()
         return hello(reply: false)
     }
 
@@ -131,6 +138,7 @@ public final class ReliableChannel {
 
     public func receive(_ message: Message) -> Received {
         lock.lock(); defer { lock.unlock() }
+        probeInterval = probeAfter // the peer is there
         var result = Received()
         switch message.kind {
         case .data: receiveData(message, into: &result)
@@ -196,6 +204,10 @@ public final class ReliableChannel {
             result.outgoing.append(hello(reply: false))
         }
         result.outgoing.append(contentsOf: buffer)
+    }
+
+    private func backOff() {
+        probeInterval = min(probeInterval * 2, ReliableChannel.maxProbeInterval)
     }
 
     private func capValue(_ message: Message, _ prefix: String) -> String? {

@@ -39,6 +39,7 @@ func serve() async -> Never {
         })
 
     let session: AgentSession
+    let linkForStats: SessionLink
     do {
         let transport = MqttTransport(endpoint: MqttEndpoint(
             host: config.endpoint, port: config.port, authorizer: config.authorizer, token: { token }))
@@ -50,6 +51,7 @@ func serve() async -> Never {
                 config.onAttemptFailed = { error in log("connect failed: \(error) (a refused token or device id closes without CONNACK)") }
                 return config
             }))
+        linkForStats = link
         allowList.onRevoke = { key in Task { await link.dropPeer(key) } }
         link.onState = { state in log("connection \(state.rawValue)") }
         let pty = try PTY(path: command[0], arguments: Array(command.dropFirst()))
@@ -64,6 +66,9 @@ func serve() async -> Never {
 
     log("serving session \(options.sessionID) for \(options.deviceID)\(tmux == nil ? " without tmux" : " in tmux session \(Tmux.sessionName(options.sessionID))")")
     let task = Task { await session.run() }
+    let stats = StatsRecorder(link: linkForStats, log: StatsLog(
+        stateDirectory: stateDirectory, deviceID: options.deviceID, sessionID: options.sessionID))
+    let recorder = Task { await stats.everyMinute() }
     let stop: (Int32) -> Void = { signal in
         log("signal \(signal): detaching, the tmux session keeps running")
         task.cancel()
@@ -77,11 +82,50 @@ func serve() async -> Never {
     }
     let status = await task.value
     sources.forEach { $0.cancel() }
+    recorder.cancel()
+    stats.flush()
     if let status {
         log("command exited with status \(status)")
         exit(status)
     }
     exit(0)
+}
+
+/// Writes the link's traffic to the daily stats file and the log once a minute (debugging and cost tuning).
+final class StatsRecorder: @unchecked Sendable {
+    private let link: SessionLink
+    private let log: StatsLog
+    private let lock = NSLock()
+    private var written = LinkStats()
+
+    init(link: SessionLink, log: StatsLog) {
+        self.link = link
+        self.log = log
+    }
+
+    func everyMinute() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            flush()
+        }
+    }
+
+    func flush() {
+        lock.lock(); defer { lock.unlock() }
+        let current = link.stats
+        let delta = current - written
+        guard delta != LinkStats() else { return }
+        do {
+            try log.add(delta)
+            written = current
+        } catch {
+            remoteLog("cannot write stats: \(error)")
+            return
+        }
+        remoteLog("traffic last interval: out \(delta.publishesOut) msgs \(delta.bytesOut) B, in \(delta.messagesIn) msgs "
+            + "\(delta.bytesIn) B, billed \(delta.billedOut + delta.billedIn), probes \(delta.probes), "
+            + "failed \(delta.failedPublishes), connects \(delta.connects)")
+    }
 }
 
 /// launchd starts the agent with almost no environment. tmux refuses to run without TERM ("terminal does not support
