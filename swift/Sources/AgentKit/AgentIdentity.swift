@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 import RemoteCore
 
@@ -29,3 +31,4 @@ public struct AgentIdentity {
 public func keyFingerprint(_ key: Data) -> String {
     key.prefix(8).map { String(format: "%02x", $0) }.joined()
 }
+#endif

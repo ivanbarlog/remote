@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 
 /// The per-user launchd service that keeps `remote-agent run` alive (M6). Runs while the user is logged in, restarts
@@ -97,3 +99,4 @@ public struct LaunchAgent: Equatable {
 public enum LaunchAgentError: Error, Equatable {
     case launchctl(Int32)
 }
+#endif

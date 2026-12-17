@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import XCTest
 import RemoteCore
 @testable import AgentKit
@@ -69,3 +71,4 @@ final class AgentSessionTests: XCTestCase {
         await phoneTask.value
     }
 }
+#endif

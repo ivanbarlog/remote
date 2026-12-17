@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 
 /// The agent's tmux server (ADR-006). It has its own socket file and config in the agent's state directory, so the
@@ -120,3 +122,4 @@ public struct Tmux {
 public enum TmuxError: Error, Equatable {
     case socketPathTooLong(String)
 }
+#endif

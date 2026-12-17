@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 import XCTest
 @testable import AgentKit
@@ -74,3 +76,4 @@ final class PTYSignalTests: XCTestCase {
         XCTAssertFalse(output.contains("still-alive"))
     }
 }
+#endif

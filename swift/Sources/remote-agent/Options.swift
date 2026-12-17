@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 
 struct Options {
@@ -97,3 +99,4 @@ let usage = """
     Settings from `login` can be overridden with --endpoint, --authorizer, --pairing-url and --port. REMOTE_TOKEN
     overrides the Keychain token. State lives in ~/Library/Application Support/remote (REMOTE_STATE_DIR).
     """
+#endif

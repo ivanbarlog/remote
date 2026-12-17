@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 
 /// Removes a terminal's answers to queries from the phone's input before it reaches tmux.
@@ -70,3 +72,4 @@ public enum TerminalReplies {
         (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || byte == UInt8(ascii: ";")
     }
 }
+#endif

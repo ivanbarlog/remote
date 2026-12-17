@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import AgentKit
 import Foundation
 import RemoteCore
@@ -133,3 +135,4 @@ func service() -> Never {
     }
     exit(0)
 }
+#endif

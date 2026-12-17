@@ -1,9 +1,17 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import XCTest
 import RemoteCore
 @testable import AgentKit
 
 /// Needs tmux (pinned in mise.toml). Skipped when it is not installed.
 final class TmuxTests: XCTestCase {
+    /// tmux refuses to attach without TERM ("terminal does not support clear"). CI has none; the agent sets it in
+    /// `prepareEnvironment`, and the PTY child inherits this process's environment.
+    override func setUp() {
+        setenv("TERM", "xterm-256color", 1)
+    }
+
     private final class Screen {
         private let lock = NSLock()
         private var bytes = Data()
@@ -109,3 +117,4 @@ final class TmuxTests: XCTestCase {
         await phoneTask.value
     }
 }
+#endif

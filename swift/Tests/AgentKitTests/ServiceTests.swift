@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import XCTest
 @testable import AgentKit
 
@@ -61,3 +63,4 @@ final class TmuxFindTests: XCTestCase {
         XCTAssertEqual(found, real.appendingPathComponent("tmux").path)
     }
 }
+#endif

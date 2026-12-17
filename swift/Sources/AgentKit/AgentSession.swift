@@ -1,3 +1,5 @@
+// AgentKit and remote-agent are macOS only. CI builds the whole package for iOS, which has no Process or launchd.
+#if os(macOS)
 import Foundation
 import RemoteCore
 
@@ -75,3 +77,4 @@ public final class AgentSession {
         }
     }
 }
+#endif
