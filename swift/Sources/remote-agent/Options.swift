@@ -21,7 +21,7 @@ struct Options {
     var program: [String] = []
 }
 
-let commands = ["login", "pair", "phones", "revoke", "run", "service"]
+let commands = ["login", "pair", "phones", "revoke", "run", "service", "stats"]
 
 func parse(_ arguments: [String]) -> Options {
     var options = Options()
@@ -93,6 +93,7 @@ let usage = """
       service install|uninstall|status --device-id ID --session ID [--cwd DIR] [-- command...]
               A launchd agent that keeps `run` alive while you are logged in. `uninstall --end` also ends the tmux
               session and everything running in it.
+      stats   --device-id ID     IoT traffic per day and session, from this Mac's own counters, with a cost estimate
       phones  --device-id ID
       revoke  --device-id ID --phone FINGERPRINT     removes the phone and revokes its IoT tokens
 

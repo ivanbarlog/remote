@@ -23,6 +23,81 @@ final class ReliableChannelTests: XCTestCase {
         return message
     }
 
+    /// Delivers every frame in `messages` to `to` and returns what `to` sends back.
+    private func deliver(_ messages: [Message], to channel: ReliableChannel) -> ReliableChannel.Received {
+        var all = ReliableChannel.Received()
+        for message in messages {
+            let received = channel.receive(message)
+            all.payloads += received.payloads
+            all.outgoing += received.outgoing
+        }
+        return all
+    }
+
+    func testProbeRecoversALostLastFrame() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let agent = ReliableChannel(probeAfter: 3, now: { clock })
+        let phone = ReliableChannel()
+        introduce(agent, phone)
+        _ = phone.receive(agent.send(Data("a".utf8)))
+        _ = agent.send(Data("b".utf8)) // lost; nothing follows it
+        XCTAssertNil(agent.probe(), "too early")
+        clock.addTimeInterval(3)
+        let probe = try! XCTUnwrap(agent.probe())
+        XCTAssertNil(agent.probe(), "one probe per interval")
+        let answer = phone.receive(probe)
+        let replay = deliver(answer.outgoing, to: agent)
+        let recovered = deliver(replay.outgoing, to: phone)
+        XCTAssertEqual(recovered.payloads, [Data("b".utf8)])
+    }
+
+    func testProbeRepeatsALostResyncHello() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let agent = ReliableChannel()
+        let phone = ReliableChannel(probeAfter: 3, now: { clock })
+        introduce(agent, phone)
+        _ = agent.send(Data("a".utf8)) // lost
+        let gap = phone.receive(agent.send(Data("b".utf8)))
+        XCTAssertEqual(gap.outgoing.map(\.kind), [.hello]) // this resync hello is lost too
+        XCTAssertTrue(phone.receive(agent.send(Data("c".utf8))).outgoing.isEmpty, "no second hello right away")
+        clock.addTimeInterval(3)
+        let retry = try! XCTUnwrap(phone.probe())
+        let replay = deliver([retry], to: agent)
+        XCTAssertEqual(deliver(replay.outgoing, to: phone).payloads.map { String(decoding: $0, as: UTF8.self) }, ["a", "b", "c"])
+    }
+
+    func testProbesBackOffWhileThePeerIsAwayAndResetWhenItAnswers() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let agent = ReliableChannel(probeAfter: 3, now: { clock })
+        let phone = ReliableChannel()
+        introduce(agent, phone)
+        _ = agent.send(Data("a".utf8)) // the phone is locked
+        var sent: [TimeInterval] = []
+        for second in 0...200 {
+            clock = Date(timeIntervalSince1970: TimeInterval(second))
+            if agent.probe() != nil { sent.append(TimeInterval(second)) }
+        }
+        XCTAssertEqual(sent, [3, 9, 21, 45, 93, 153], "3 s, then doubling up to a minute")
+        _ = agent.receive(phone.makeHello(reply: true)) // the phone is back but has still not acked
+        clock = Date(timeIntervalSince1970: 300)
+        XCTAssertNotNil(agent.probe())
+        clock = Date(timeIntervalSince1970: 303)
+        XCTAssertNil(agent.probe(), "the next probe is 6 s later, not a minute")
+        clock = Date(timeIntervalSince1970: 306)
+        XCTAssertNotNil(agent.probe())
+    }
+
+    func testNoProbeWhenEverythingIsAcked() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let agent = ReliableChannel(probeAfter: 3, now: { clock })
+        let phone = ReliableChannel(ackEvery: 1)
+        introduce(agent, phone)
+        let acks = phone.receive(agent.send(Data("a".utf8))).outgoing
+        _ = deliver(acks, to: agent)
+        clock.addTimeInterval(10)
+        XCTAssertNil(agent.probe())
+    }
+
     func testSendAssignsIncreasingSeqFromOne() {
         let channel = ReliableChannel()
         XCTAssertEqual(channel.send(Data("a".utf8)).seq, 1)
