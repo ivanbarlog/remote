@@ -49,6 +49,11 @@ Per-session topics: `remote/<deviceId>/<sessionId>/{out,in}`. Details in [docs/a
 | `infra/` | CDK stack and pairing authorizer (TypeScript, Bun) |
 | `docs/` | Architecture, security, milestones, ADRs |
 
+## Self-hosting
+
+To run it on your own Mac and AWS account, follow [docs/self-hosting.md](docs/self-hosting.md). `cd infra && bun run
+setup` deploys the stack and logs the agent in with one command.
+
 ## Quickstart
 
 ```

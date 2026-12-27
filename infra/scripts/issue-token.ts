@@ -1,20 +1,16 @@
 // Usage: bun run issue-token --table <name> --device <deviceId> --role agent|phone
-// Prints the token once. Only its SHA-256 hash is stored.
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
-import { hashToken, newToken } from "../src/token";
+// Prints the token once. Only its SHA-256 hash is stored. The region comes from AWS_REGION (default eu-central-1).
+import { issueToken } from "../src/issue";
 
 const options = parseArguments(process.argv.slice(2));
-const token = newToken();
-const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region: "eu-central-1" }));
-await client.send(
-  new PutCommand({
-    TableName: options.table,
-    Item: { tokenHash: hashToken(token), deviceId: options.device, role: options.role, createdAt: Date.now() },
-    ConditionExpression: "attribute_not_exists(tokenHash)",
+console.log(
+  await issueToken({
+    table: options.table,
+    deviceId: options.device,
+    role: options.role,
+    region: process.env["AWS_REGION"] ?? "eu-central-1",
   }),
 );
-console.log(token);
 
 function parseArguments(args: string[]): { table: string; device: string; role: "agent" | "phone" } {
   const values: Record<string, string> = {};
