@@ -8,7 +8,7 @@ on:
 
 jobs:
   swift:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       # tmux (pinned in mise.toml) so the agent-restart test runs instead of skipping.
@@ -33,7 +33,7 @@ jobs:
   # M0.5: compiles the Apple-only spike paths (NIOTransportServices, Network.framework,
   # URLSessionWebSocketTask). Live tests are skipped unless the token secret exists.
   swift-spike:
-    runs-on: macos-latest
+    runs-on: macos-15
     # No secrets here: this job runs PR code. The live run is in the live-iot job.
     steps:
       - uses: actions/checkout@v7
@@ -42,7 +42,7 @@ jobs:
 
   # Builds and tests the shared package and the iOS app on an iOS Simulator.
   ios-simulator:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - name: Build for iOS Simulator
@@ -76,7 +76,7 @@ jobs:
   # REMOTE_LIVE_PHONE_TOKEN (issued with `bun run issue-token` in infra/). No AWS credentials are used.
   live-iot:
     if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - name: Run live transport tests (fails if a secret is missing, so a skipped check is never green)
