@@ -58,7 +58,7 @@ describe("RemoteStack", () => {
 
   test("tokens table has the device and phone key index", () => {
     template.hasResourceProperties("AWS::DynamoDB::Table", {
-      GlobalSecondaryIndexes: [
+      GlobalSecondaryIndexes: Match.arrayWith([
         {
           IndexName: "byDevicePhone",
           KeySchema: [
@@ -67,8 +67,45 @@ describe("RemoteStack", () => {
           ],
           Projection: { ProjectionType: "KEYS_ONLY" },
         },
-      ],
+      ]),
     });
+  });
+
+  test("tokens table has the device and role index", () => {
+    template.hasResourceProperties("AWS::DynamoDB::Table", {
+      GlobalSecondaryIndexes: Match.arrayWith([Match.objectLike({ IndexName: "byDeviceRole" })]),
+    });
+  });
+
+  const tokensLogicalId = Object.keys(template.findResources("AWS::DynamoDB::Table")).find((id) => id.startsWith("Tokens")) ?? "none";
+
+  test("no function can scan or delete in the tokens table", () => {
+    const actions = Object.values(template.findResources("AWS::IAM::Policy")).flatMap((policy) =>
+      (policy.Properties.PolicyDocument.Statement as Array<{ Action: string | string[]; Resource: unknown }>)
+        .filter((statement) => JSON.stringify(statement.Resource).includes(`"${tokensLogicalId}"`))
+        .flatMap((statement) => statement.Action),
+    );
+    expect(actions).toContain("dynamodb:Query");
+    expect(actions).not.toContain("dynamodb:Scan");
+    expect(actions).not.toContain("dynamodb:DeleteItem");
+    expect(actions).not.toContain("dynamodb:BatchWriteItem");
+  });
+
+  test("no budget or alarms without an alert email", () => {
+    template.resourceCountIs("AWS::Budgets::Budget", 0);
+    template.resourceCountIs("AWS::CloudWatch::Alarm", 0);
+  });
+
+  test("an alert email adds a budget, a topic and an alarm per function", () => {
+    const app = new App({ context: { "aws:cdk:bundling-stacks": [] } });
+    const stack = new RemoteStack(app, "remote-alerts", {
+      env: { account: "123456789012", region: "eu-central-1" },
+      alertEmail: "owner@example.com",
+    });
+    const alerts = Template.fromStack(stack);
+    alerts.resourceCountIs("AWS::Budgets::Budget", 1);
+    alerts.resourceCountIs("AWS::CloudWatch::Alarm", 2);
+    alerts.hasResourceProperties("AWS::SNS::Subscription", { Protocol: "email", Endpoint: "owner@example.com" });
   });
 
   test("pairing is a public Function URL with no IAM auth", () => {

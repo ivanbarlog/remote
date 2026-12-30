@@ -15,7 +15,6 @@ const authorize = createAuthorizer({ region, account, lookup });
 interface IotAuthEvent {
   protocolData?: {
     mqtt?: { username?: string; password?: string; clientId?: string };
-    http?: { headers?: Record<string, string>; queryString?: string };
   };
 }
 
@@ -24,16 +23,10 @@ const maxConnectionSeconds = 3600;
 
 export async function handler(event: IotAuthEvent) {
   const mqtt = event.protocolData?.mqtt;
-  const http = event.protocolData?.http;
-  const headers: Record<string, string> = {};
-  for (const [name, value] of Object.entries(http?.headers ?? {})) headers[name.toLowerCase()] = value;
-  const query = Object.fromEntries(new URLSearchParams(http?.queryString ?? ""));
   // The MQTT password arrives base64 encoded in the Lambda event.
   const password = mqtt?.password == null ? undefined : Buffer.from(mqtt.password, "base64").toString("utf8");
   const result = await authorize({
-    headers,
-    query,
-    clientId: mqtt?.clientId ?? query["clientId"] ?? "ws-client",
+    clientId: mqtt?.clientId ?? "",
     username: mqtt?.username,
     password,
   });

@@ -14,7 +14,7 @@ const authorize = createAuthorizer({
 
 describe("authorizer", () => {
   test("allows an agent and scopes the policy to its own channels", async () => {
-    const result = await authorize({ headers: { "x-remote-token": "agentToken" }, query: {}, clientId: "agent-mac1-1-ab" });
+    const result = await authorize({ clientId: "agent-mac1-1-ab", password: "agentToken" });
     expect(result.effect).toBe("allow");
     if (result.effect !== "allow") return;
     expect(result.deviceId).toBe("mac1");
@@ -25,7 +25,7 @@ describe("authorizer", () => {
   });
 
   test("a phone publishes on in and receives on out", async () => {
-    const result = await authorize({ headers: {}, query: {}, clientId: "phone-mac1-1-ab", password: "phoneToken" });
+    const result = await authorize({ clientId: "phone-mac1-1-ab", password: "phoneToken" });
     expect(result.effect).toBe("allow");
     if (result.effect !== "allow") return;
     const publish = result.policy.Statement.find((s) => s.Action.includes("iot:Publish"));
@@ -34,30 +34,35 @@ describe("authorizer", () => {
     expect(receive?.Resource).toEqual(["arn:aws:iot:eu-west-1:123456789012:topic/remote/mac1/*/out"]);
   });
 
-  test("accepts the token from the query string", async () => {
-    const result = await authorize({ headers: {}, query: { token: "agentToken" }, clientId: "agent-mac1-1" });
-    expect(result.effect).toBe("allow");
+  test("a device cannot use a client id that belongs to a device whose id extends its own", async () => {
+    const twoDevices = createAuthorizer({
+      region: "eu-west-1",
+      account: "123456789012",
+      lookup: stubPairingLookup({ macToken: { deviceId: "mac", role: "agent" } }),
+    });
+    expect((await twoDevices({ clientId: "agent-mac-2-7-ab", password: "macToken" })).effect).toBe("deny");
+    expect((await twoDevices({ clientId: "agent-mac-7-ab", password: "macToken" })).effect).toBe("allow");
   });
 
   test("a phone token cannot connect with the agent client id", async () => {
-    const result = await authorize({ headers: {}, query: {}, clientId: "agent-mac1-1-ab", password: "phoneToken" });
+    const result = await authorize({ clientId: "agent-mac1-1-ab", password: "phoneToken" });
     expect(result.effect).toBe("deny");
   });
 
   test("a token cannot connect with another device's client id", async () => {
-    const result = await authorize({ headers: {}, query: {}, clientId: "agent-mac2-1-ab", password: "agentToken" });
+    const result = await authorize({ clientId: "agent-mac2-1-ab", password: "agentToken" });
     expect(result.effect).toBe("deny");
   });
 
   test("denies a wrong MQTT password", async () => {
-    const result = await authorize({ headers: {}, query: {}, clientId: "agent-mac1-1", password: "nope" });
+    const result = await authorize({ clientId: "agent-mac1-1", password: "nope" });
     expect(result.effect).toBe("deny");
   });
 
   test.each([
-    ["missing token", { headers: {}, query: {}, clientId: "agent-mac1-1" }],
-    ["unknown token", { headers: { "x-remote-token": "nope" }, query: {}, clientId: "agent-mac1-1" }],
-    ["bad client id", { headers: { "x-remote-token": "agentToken" }, query: {}, clientId: "a/b" }],
+    ["missing token", { clientId: "agent-mac1-1" }],
+    ["unknown token", { clientId: "agent-mac1-1", password: "nope" }],
+    ["bad client id", { clientId: "a/b", password: "agentToken" }],
   ])("denies: %s", async (_name, request) => {
     expect((await authorize(request)).effect).toBe("deny");
   });
