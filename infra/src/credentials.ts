@@ -8,6 +8,40 @@ import { hashToken, newToken } from "./token";
 /** Index on the `Tokens` table: partition `deviceId`, sort `phoneKey`. Only redeemed phone tokens carry `phoneKey`. */
 export const phoneIndexName = "byDevicePhone";
 
+/** Index on the `Tokens` table: partition `deviceId`, sort `role`. Used to revoke every agent token of a device. */
+export const roleIndexName = "byDeviceRole";
+
+/**
+ * Revokes the agent tokens of a device, except `keepTokenHash`. Run after issuing a replacement so a rotated
+ * agent token stops working. Returns how many tokens were revoked.
+ */
+export async function revokeAgentTokens(props: {
+  readonly client: DynamoDBDocumentClient;
+  readonly tableName: string;
+  readonly deviceId: string;
+  readonly keepTokenHash?: string;
+}): Promise<number> {
+  const items = await queryAll({
+    dynamo: props.client,
+    input: {
+      TableName: props.tableName,
+      IndexName: roleIndexName,
+      KeyConditionExpression: "deviceId = :device AND #role = :role",
+      ExpressionAttributeNames: { "#role": "role" },
+      ExpressionAttributeValues: { ":device": props.deviceId, ":role": "agent" },
+      ProjectionExpression: "tokenHash",
+    },
+  });
+  const hashes = items.flatMap((item) =>
+    typeof item["tokenHash"] === "string" && item["tokenHash"] !== props.keepTokenHash ? [item["tokenHash"]] : [],
+  );
+  const revokedAt = Date.now();
+  const results = await Promise.all(
+    hashes.map((tokenHash) => markRevoked({ client: props.client, tableName: props.tableName, tokenHash, revokedAt })),
+  );
+  return results.filter(Boolean).length;
+}
+
 /** The `Tokens` table: one item per credential, keyed by the SHA-256 of the token. */
 export function tokensTable(props: { readonly client: DynamoDBDocumentClient; readonly tableName: string }): CredentialStore {
   return {
@@ -81,5 +115,6 @@ function toOwner(item: Record<string, unknown> | undefined): TokenOwner | null {
   const { deviceId, role } = item;
   if (typeof deviceId !== "string" || (role !== "agent" && role !== "phone")) return null;
   if (typeof item["revokedAt"] === "number") return null;
+  if (typeof item["expiresAt"] === "number" && item["expiresAt"] <= Date.now()) return null;
   return { deviceId, role };
 }

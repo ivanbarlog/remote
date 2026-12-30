@@ -26,9 +26,15 @@ export interface BuildPolicyProps {
 
 export const scope = "remote";
 
-/** Client ids must be `<role>-<deviceId>-<anything>`. IoT drops an existing connection when a client id is reused. */
-export function clientIdPrefix(role: Role, deviceId: string): string {
-  return `${role}-${deviceId}-`;
+/**
+ * Client ids must be `<role>-<deviceId>-<attempt>[-<suffix>]` with a numeric attempt. Device ids may contain `-`,
+ * so a bare prefix match would let device `mac` use an id that belongs to device `mac-2`. IoT drops an existing
+ * connection when a client id is reused.
+ */
+export function isClientIdOf(props: { readonly role: Role; readonly deviceId: string; readonly clientId: string }): boolean {
+  const prefix = `${props.role}-${props.deviceId}-`;
+  if (!props.clientId.startsWith(prefix)) return false;
+  return /^[0-9]+(-[A-Za-z0-9_]+)?$/.test(props.clientId.slice(prefix.length));
 }
 
 export function buildPolicy(props: BuildPolicyProps): PolicyDocument {

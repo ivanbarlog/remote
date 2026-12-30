@@ -288,4 +288,35 @@ final class AllowListSharingTests: XCTestCase {
         XCTAssertTrue(try cli.revoke(publicKey: phone))
         XCTAssertFalse(running.authorize(phoneKey: phone, payload: Data()))
     }
+
+    func testDamagedFileRefusesEveryoneInsteadOfKeepingRevokedPhonesListed() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("allow-\(UUID().uuidString)/phones.json")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let running = try AllowList(store: FileAllowListStore(url: url))
+        let phone = Data(repeating: 9, count: 32)
+        XCTAssertTrue(running.authorize(phoneKey: phone, payload: try running.makeOffer()))
+        try Data("not json".utf8).write(to: url)
+        XCTAssertFalse(running.authorize(phoneKey: phone, payload: Data()))
+        XCTAssertTrue(running.list.isEmpty)
+        XCTAssertThrowsError(try running.makeOffer())
+    }
+
+    func testPairingThatCannotBeSavedDoesNotUseUpTheOffer() throws {
+        final class FailingStore: AllowListStore {
+            var failSaves = false
+            var state = AllowListState()
+            func load() throws -> AllowListState { state }
+            func save(_ state: AllowListState) throws {
+                if failSaves { throw CocoaError(.fileWriteUnknown) }
+                self.state = state
+            }
+        }
+        let store = FailingStore()
+        let list = try AllowList(store: store)
+        let secret = try list.makeOffer()
+        store.failSaves = true
+        XCTAssertFalse(list.authorize(phoneKey: Data(repeating: 5, count: 32), payload: secret))
+        store.failSaves = false
+        XCTAssertTrue(list.authorize(phoneKey: Data(repeating: 5, count: 32), payload: secret), "the offer is still stored")
+    }
 }

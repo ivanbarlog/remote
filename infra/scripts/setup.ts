@@ -10,7 +10,11 @@ import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 import { existsSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { revokeAgentTokens } from "../src/credentials";
 import { issueToken } from "../src/issue";
+import { hashToken } from "../src/token";
 import { parseSetupArguments } from "../src/setup-options";
 
 const infraDirectory = join(import.meta.dir, "..");
@@ -25,7 +29,7 @@ await run(["bun", "x", "cdk", "bootstrap", `aws://${account}/${options.region}`]
 
 step("Deploying the remote stack");
 const outputsFile = join(infraDirectory, "cdk.out", "setup-outputs.json");
-await run(["bun", "x", "cdk", "deploy", "remote", "--require-approval", "never", "--outputs-file", outputsFile], {
+await run(["bun", "x", "cdk", "deploy", "remote", "--require-approval", "broadening", "--outputs-file", outputsFile], {
   CDK_DEFAULT_ACCOUNT: account,
   REMOTE_REGION: options.region,
 });
@@ -46,6 +50,14 @@ if (existsSync(configFile) && !options.newToken) {
     ],
     { REMOTE_TOKEN: token },
   );
+  const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region: options.region }));
+  const revoked = await revokeAgentTokens({
+    client,
+    tableName: outputs.tokensTable,
+    deviceId: options.deviceId,
+    keepTokenHash: hashToken(token),
+  });
+  if (revoked > 0) step(`Revoked ${revoked} earlier agent token(s) for ${options.deviceId}`);
 }
 
 console.log(`
@@ -106,7 +118,7 @@ async function run(command: readonly string[], extra: Record<string, string> = {
     env: { ...process.env, AWS_REGION: options.region, ...extra },
     stdout: "inherit",
     stderr: "inherit",
-    stdin: "ignore",
+    stdin: "inherit",
   });
   const status = await child.exited;
   if (status !== 0) fail(`${command.slice(0, 4).join(" ")} exited with ${status}`);

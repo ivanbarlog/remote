@@ -168,6 +168,7 @@ describe("pairing HTTP app", () => {
     ["bad hash", post("/offer", { redeemKeyHash: "abc" }, "agentToken"), 400],
     ["unknown path", post("/nope", {}), 404],
     ["GET", new Request("https://pairing.example/redeem"), 405],
+    ["oversized body", post("/redeem", { redeemKey, phoneKey, padding: "x".repeat(4000) }), 413],
     ["not JSON", new Request("https://pairing.example/redeem", { method: "POST", body: "{" }), 400],
   ])("rejects: %s", async (_name, request, status) => {
     const { app } = setup();

@@ -36,6 +36,12 @@ public struct AllowListState: Codable, Equatable {
 public protocol AllowListStore {
     func load() throws -> AllowListState
     func save(_ state: AllowListState) throws
+    /// Runs `body` while no other process changes the stored state. The default has no cross-process exclusion.
+    func exclusive<T>(_ body: () throws -> T) throws -> T
+}
+
+extension AllowListStore {
+    public func exclusive<T>(_ body: () throws -> T) throws -> T { try body() }
 }
 
 public final class MemoryAllowListStore: AllowListStore {
@@ -49,6 +55,18 @@ public final class MemoryAllowListStore: AllowListStore {
 public final class FileAllowListStore: AllowListStore {
     private let url: URL
     public init(url: URL) { self.url = url }
+
+    /// Holds an `flock` on `<file>.lock`, so `pair`, `revoke` and the running agent do not overwrite each other.
+    public func exclusive<T>(_ body: () throws -> T) throws -> T {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let descriptor = open(url.appendingPathExtension("lock").path, O_CREAT | O_RDWR, 0o600)
+        guard descriptor >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+        defer { close(descriptor) }
+        guard flock(descriptor, LOCK_EX) == 0 else { throw CocoaError(.fileLocking) }
+        defer { flock(descriptor, LOCK_UN) }
+        return try body()
+    }
 
     public func load() throws -> AllowListState {
         guard let data = FileManager.default.contents(atPath: url.path) else { return AllowListState() }
@@ -92,9 +110,10 @@ public final class AllowList {
         state = try store.load()
     }
 
+    /// The listed phones. Empty when the stored list cannot be read, so a damaged file never keeps a phone listed.
     public var list: [PairedPhone] {
         lock.lock(); defer { lock.unlock() }
-        reload()
+        guard (try? reload()) != nil else { return [] }
         return state.phones
     }
 
@@ -103,43 +122,54 @@ public final class AllowList {
         // The default generator is cryptographically secure on Apple platforms.
         let secret = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) })
         lock.lock(); defer { lock.unlock() }
-        reload()
-        pruneOffers()
-        state.offers.append(PairingOffer(digest: Self.digest(secret), expiresAt: now().addingTimeInterval(AllowList.offerLifetime)))
-        try store.save(state)
+        try store.exclusive {
+            try reload()
+            pruneOffers()
+            state.offers.append(PairingOffer(digest: Self.digest(secret), expiresAt: now().addingTimeInterval(AllowList.offerLifetime)))
+            try store.save(state)
+        }
         return secret
     }
 
-    /// The `PhoneAuthorizer` for `SecureChannel`.
+    /// The `PhoneAuthorizer` for `SecureChannel`. It refuses when the list cannot be read or a pairing cannot be saved,
+    /// because a pairing that is not stored would leave its one-time offer usable by another phone.
     public func authorize(phoneKey: Data, payload: Data, label: String = "phone") -> Bool {
         lock.lock(); defer { lock.unlock() }
-        reload()
-        if state.phones.contains(where: { $0.publicKey == phoneKey }) { return true }
-        pruneOffers()
-        let digest = Self.digest(payload)
-        guard !payload.isEmpty, let index = state.offers.firstIndex(where: { $0.digest == digest }) else { return false }
-        state.offers.remove(at: index)
-        state.phones.append(PairedPhone(publicKey: phoneKey, label: label, pairedAt: now()))
-        // If saving fails the pairing still works until restart. The agent logs this at its call site.
-        try? store.save(state)
-        return true
+        let result = try? store.exclusive { () throws -> Bool in
+            try reload()
+            if state.phones.contains(where: { $0.publicKey == phoneKey }) { return true }
+            pruneOffers()
+            let digest = Self.digest(payload)
+            guard !payload.isEmpty, let index = state.offers.firstIndex(where: { $0.digest == digest }) else { return false }
+            state.offers.remove(at: index)
+            state.phones.append(PairedPhone(publicKey: phoneKey, label: label, pairedAt: now()))
+            try store.save(state)
+            return true
+        }
+        return result ?? false
     }
 
     /// Removes a phone. Returns whether it was listed.
     @discardableResult
     public func revoke(publicKey: Data) throws -> Bool {
         lock.lock()
-        reload()
-        guard state.phones.contains(where: { $0.publicKey == publicKey }) else { lock.unlock(); return false }
-        state.phones.removeAll { $0.publicKey == publicKey }
-        do { try store.save(state) } catch { lock.unlock(); throw error }
+        let removed: Bool
+        do {
+            removed = try store.exclusive {
+                try reload()
+                guard state.phones.contains(where: { $0.publicKey == publicKey }) else { return false }
+                state.phones.removeAll { $0.publicKey == publicKey }
+                try store.save(state)
+                return true
+            }
+        } catch { lock.unlock(); throw error }
         lock.unlock()
-        onRevoke?(publicKey)
-        return true
+        if removed { onRevoke?(publicKey) }
+        return removed
     }
 
-    private func reload() {
-        if let stored = try? store.load() { state = stored }
+    private func reload() throws {
+        state = try store.load()
     }
 
     private func pruneOffers() {

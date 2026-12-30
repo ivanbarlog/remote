@@ -1,4 +1,10 @@
 import { ActionTokens } from "@beesolve/action-tokens/cdk";
+import { Alarm, ComparisonOperator, TreatMissingData } from "aws-cdk-lib/aws-cloudwatch";
+import { SnsAction } from "aws-cdk-lib/aws-cloudwatch-actions";
+import { CfnBudget } from "aws-cdk-lib/aws-budgets";
+import { Topic } from "aws-cdk-lib/aws-sns";
+import { EmailSubscription } from "aws-cdk-lib/aws-sns-subscriptions";
+import type { IFunction } from "aws-cdk-lib/aws-lambda";
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from "aws-cdk-lib";
 import { AttributeType, BillingMode, ProjectionType, Table } from "aws-cdk-lib/aws-dynamodb";
 import { CfnAuthorizer } from "aws-cdk-lib/aws-iot";
@@ -7,7 +13,7 @@ import { NodejsFunction, OutputFormat } from "aws-cdk-lib/aws-lambda-nodejs";
 import { ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
 import type { Construct } from "constructs";
-import { phoneIndexName } from "./credentials";
+import { phoneIndexName, roleIndexName } from "./credentials";
 
 export const authorizerName = "remote-authorizer";
 
@@ -19,10 +25,17 @@ export const authorizerName = "remote-authorizer";
  * Pairing runs on a public Lambda Function URL (`/offer`, `/redeem`). Offers are one-time action tokens.
  * docs/adr-007-pairing-transport.md describes moving it onto IoT instead.
  */
+export interface RemoteStackProps extends StackProps {
+  /** Receives cost and traffic alerts. Without it the stack creates no budget and no alarms. */
+  readonly alertEmail?: string;
+  /** Monthly budget in USD. Default 10. */
+  readonly monthlyBudgetUsd?: number;
+}
+
 export class RemoteStack extends Stack {
   readonly tokens: Table;
 
-  constructor(scope: Construct, id: string, props?: StackProps) {
+  constructor(scope: Construct, id: string, props?: RemoteStackProps) {
     super(scope, id, props);
 
     this.tokens = new Table(this, "Tokens", {
@@ -35,6 +48,13 @@ export class RemoteStack extends Stack {
       indexName: phoneIndexName,
       partitionKey: { name: "deviceId", type: AttributeType.STRING },
       sortKey: { name: "phoneKey", type: AttributeType.STRING },
+      projectionType: ProjectionType.KEYS_ONLY,
+    });
+
+    this.tokens.addGlobalSecondaryIndex({
+      indexName: roleIndexName,
+      partitionKey: { name: "deviceId", type: AttributeType.STRING },
+      sortKey: { name: "role", type: AttributeType.STRING },
       projectionType: ProjectionType.KEYS_ONLY,
     });
 
@@ -53,7 +73,7 @@ export class RemoteStack extends Stack {
       environment: { TABLE_NAME: this.tokens.tableName, ACCOUNT_ID: this.account },
       bundling: { minify: true, target: "node22" },
     });
-    this.tokens.grantReadData(handler);
+    this.tokens.grant(handler, "dynamodb:GetItem");
 
     const authorizer = new CfnAuthorizer(this, "Authorizer", {
       authorizerName,
@@ -87,13 +107,61 @@ export class RemoteStack extends Stack {
       bundling: { minify: true, target: "node22", format: OutputFormat.ESM, mainFields: ["module", "main"] },
     });
     offers.grantAccess(pairing);
-    this.tokens.grantReadWriteData(pairing);
+    // Offer, redeem and revoke need no Scan, DeleteItem or batch writes.
+    this.tokens.grant(pairing, "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query");
     // Public on purpose: a phone that is not paired yet has no credential. Every request needs either an agent
     // token or a 256-bit one-time redeem key.
     const pairingUrl = pairing.addFunctionUrl({ authType: FunctionUrlAuthType.NONE });
+
+    if (props?.alertEmail != null) {
+      addAlerts({
+        scope: this,
+        email: props.alertEmail,
+        monthlyBudgetUsd: props.monthlyBudgetUsd ?? 10,
+        functions: [
+          { id: "Authorizer", fn: handler, invocationsPer5Minutes: 2000 },
+          { id: "Pairing", fn: pairing, invocationsPer5Minutes: 500 },
+        ],
+      });
+    }
 
     new CfnOutput(this, "PairingUrl", { value: pairingUrl.url });
     new CfnOutput(this, "AuthorizerName", { value: authorizerName });
     new CfnOutput(this, "TokensTable", { value: this.tokens.tableName });
   }
+}
+
+interface AlertProps {
+  readonly scope: Construct;
+  readonly email: string;
+  readonly monthlyBudgetUsd: number;
+  readonly functions: ReadonlyArray<{ readonly id: string; readonly fn: IFunction; readonly invocationsPer5Minutes: number }>;
+}
+
+/** Both entry points are reachable without a valid credential, so a traffic spike is the early sign of abuse. */
+function addAlerts(props: AlertProps): void {
+  const topic = new Topic(props.scope, "AlertTopic");
+  topic.addSubscription(new EmailSubscription(props.email));
+  for (const { id, fn, invocationsPer5Minutes } of props.functions) {
+    new Alarm(props.scope, `${id}InvocationsAlarm`, {
+      metric: fn.metricInvocations({ period: Duration.minutes(5) }),
+      threshold: invocationsPer5Minutes,
+      evaluationPeriods: 1,
+      comparisonOperator: ComparisonOperator.GREATER_THAN_THRESHOLD,
+      treatMissingData: TreatMissingData.NOT_BREACHING,
+    }).addAlarmAction(new SnsAction(topic));
+  }
+  new CfnBudget(props.scope, "MonthlyBudget", {
+    budget: {
+      budgetType: "COST",
+      timeUnit: "MONTHLY",
+      budgetLimit: { amount: props.monthlyBudgetUsd, unit: "USD" },
+    },
+    notificationsWithSubscribers: [
+      {
+        notification: { notificationType: "ACTUAL", comparisonOperator: "GREATER_THAN", threshold: 80, thresholdType: "PERCENTAGE" },
+        subscribers: [{ subscriptionType: "EMAIL", address: props.email }],
+      },
+    ],
+  });
 }

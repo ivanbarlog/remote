@@ -6,13 +6,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   swift:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # tmux (pinned in mise.toml) so the agent-restart test runs instead of skipping.
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5
         with:
           install_args: tmux
       - run: swift build --package-path swift
@@ -21,8 +24,8 @@ jobs:
   infra:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - run: bun install --frozen-lockfile
         working-directory: infra
       - run: bun run typecheck
@@ -36,7 +39,7 @@ jobs:
     runs-on: macos-latest
     # No secrets here: this job runs PR code. The live run is in the live-iot job.
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: swift build --package-path swift/spikes/MqttSpike
       - run: swift test --package-path swift/spikes/MqttSpike
 
@@ -44,7 +47,7 @@ jobs:
   ios-simulator:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build for iOS Simulator
         working-directory: swift
         run: |
@@ -61,7 +64,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" | tail -n 80
           exit "${PIPESTATUS[0]}"
       # The iOS app (ios/). XcodeGen comes from mise.toml so CI uses the pinned version.
-      - uses: jdx/mise-action@v5
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5
         with:
           install_args: xcodegen
       - name: Build and test the iOS app
@@ -75,10 +78,11 @@ jobs:
   # Live tests against the deployed stack. Needs the repository secrets REMOTE_LIVE_AGENT_TOKEN and
   # REMOTE_LIVE_PHONE_TOKEN (issued with `bun run issue-token` in infra/). No AWS credentials are used.
   live-iot:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    # Only main may read the secrets, including when the run is started by hand from another branch.
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') }}
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Run live transport tests (fails if a secret is missing, so a skipped check is never green)
         env:
           REMOTE_LIVE_AGENT_TOKEN: ${{ secrets.REMOTE_LIVE_AGENT_TOKEN }}

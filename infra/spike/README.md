@@ -8,7 +8,7 @@ Region is always eu-central-1. Scripts:
 
 ## Client connection parameters
 
-- Host `a14g35njrk5yfg-ats.iot.eu-central-1.amazonaws.com`, port 443, TLS with ALPN `mqtt`.
+- Host `<account-endpoint>.iot.eu-central-1.amazonaws.com`, port 443, TLS with ALPN `mqtt`.
 - Username `<anything>?x-amz-customauthorizer-name=remote-spike-authorizer` (works without a default authorizer). With the default authorizer set, a plain username works.
 - Password is the spike token (in `infra/spike/.spike-env`, key `SPIKE_TOKEN`).
 - Client id must match `[A-Za-z0-9_-]{1,128}`. Topics: `remote/spike-device/*`.

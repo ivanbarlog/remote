@@ -4,6 +4,9 @@ import type { PairingService } from "./pairing";
 const base64url32 = v.pipe(v.string(), v.regex(/^[A-Za-z0-9_-]{43}$/));
 const sha256Hex = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
 
+/** Every valid body is under 200 characters. */
+const maxBodyCharacters = 2048;
+
 const offerBody = v.object({ redeemKeyHash: sha256Hex });
 const redeemBody = v.object({ redeemKey: base64url32, phoneKey: base64url32 });
 const revokeBody = v.object({ phoneKey: base64url32 });
@@ -21,7 +24,9 @@ export function createPairingApp(service: PairingService): (request: Request) =>
   return async (request) => {
     if (request.method !== "POST") return error(405, "method not allowed");
     const path = new URL(request.url).pathname;
-    const body = await readJson(request);
+    const text = await request.text();
+    if (text.length > maxBodyCharacters) return error(413, "request too large");
+    const body = parseJson(text);
     if (path === "/offer") return offer(service, request, body);
     if (path === "/redeem") return redeem(service, body);
     if (path === "/revoke") return revoke(service, request, body);
@@ -65,9 +70,9 @@ function bearer(request: Request): string | null {
   return token === "" ? null : token;
 }
 
-async function readJson(request: Request): Promise<unknown> {
+function parseJson(text: string): unknown {
   try {
-    return await request.json();
+    return JSON.parse(text);
   } catch {
     return null;
   }

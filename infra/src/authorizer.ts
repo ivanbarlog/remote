@@ -1,13 +1,10 @@
-import { buildPolicy, clientIdPrefix, type PolicyDocument, type Role } from "./policy";
+import { buildPolicy, isClientIdOf, type PolicyDocument, type Role } from "./policy";
 
 /**
  * Adapted from the BeeSolve realtime-server contract. Native clients connect directly to the
- * IoT endpoint, so the request also carries the MQTT username and password. The credential can
- * be the password, the x-remote-token header, or the token query parameter, in that order.
+ * IoT endpoint, so the credential is the MQTT password.
  */
 export interface AuthorizeRequest {
-  readonly headers: Readonly<Record<string, string>>;
-  readonly query: Readonly<Record<string, string>>;
   readonly clientId: string;
   readonly username?: string;
   readonly password?: string;
@@ -36,12 +33,12 @@ const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
 export function createAuthorizer(config: AuthorizerConfig) {
   return async function authorize(request: AuthorizeRequest): Promise<AuthorizeResult> {
     if (!idPattern.test(request.clientId)) return deny("invalid client id");
-    const token = nonEmpty(request.password) ?? nonEmpty(request.headers["x-remote-token"]) ?? nonEmpty(request.query["token"]);
-    if (token == null) return deny("missing token");
+    const token = request.password;
+    if (token == null || token === "") return deny("missing token");
     const paired = await config.lookup(token);
     if (paired == null || !idPattern.test(paired.deviceId)) return deny("unknown device");
     const { deviceId, role } = paired;
-    if (!request.clientId.startsWith(clientIdPrefix(role, deviceId))) return deny("client id does not match role and device");
+    if (!isClientIdOf({ role, deviceId, clientId: request.clientId })) return deny("client id does not match role and device");
     return {
       effect: "allow",
       deviceId,
@@ -55,10 +52,6 @@ export function createAuthorizer(config: AuthorizerConfig) {
       }),
     };
   };
-}
-
-function nonEmpty(value: string | undefined): string | undefined {
-  return value === undefined || value === "" ? undefined : value;
 }
 
 function deny(reason: string): AuthorizeResult {
