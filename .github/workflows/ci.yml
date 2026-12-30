@@ -33,16 +33,6 @@ jobs:
       - run: bun test
         working-directory: infra
 
-  # M0.5: compiles the Apple-only spike paths (NIOTransportServices, Network.framework,
-  # URLSessionWebSocketTask). Live tests are skipped unless the token secret exists.
-  swift-spike:
-    runs-on: macos-latest
-    # No secrets here: this job runs PR code. The live run is in the live-iot job.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: swift build --package-path swift/spikes/MqttSpike
-      - run: swift test --package-path swift/spikes/MqttSpike
-
   # Builds and tests the shared package and the iOS app on an iOS Simulator.
   ios-simulator:
     runs-on: macos-latest

@@ -5,8 +5,6 @@ node_modules/
 .DS_Store
 
 # spike secrets and build output
-infra/spike/.spike-env
-infra/spike/dist/
 infra/cdk.out/
 infra/.remote-env
 ios/Remote.xcodeproj/
