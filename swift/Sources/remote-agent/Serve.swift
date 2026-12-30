@@ -69,6 +69,15 @@ func serve() async -> Never {
     let stats = StatsRecorder(link: linkForStats, log: StatsLog(
         stateDirectory: stateDirectory, deviceID: options.deviceID, sessionID: options.sessionID))
     let recorder = Task { await stats.everyMinute() }
+    // `revoke` runs in another process and edits the file. An established session is not checked again, so look here.
+    let revocations = Task {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let key = security.peerKey, !allowList.list.contains(where: { $0.publicKey == key }) else { continue }
+            log("phone \(keyFingerprint(key)) is no longer listed, closing its session")
+            await linkForStats.dropPeer(key)
+        }
+    }
     let stop: (Int32) -> Void = { signal in
         log("signal \(signal): detaching, the tmux session keeps running")
         task.cancel()
@@ -83,6 +92,7 @@ func serve() async -> Never {
     let status = await task.value
     sources.forEach { $0.cancel() }
     recorder.cancel()
+    revocations.cancel()
     stats.flush()
     if let status {
         log("command exited with status \(status)")
