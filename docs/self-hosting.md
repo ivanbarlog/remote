@@ -61,6 +61,21 @@ Until the app is on TestFlight, build it yourself:
 2. In the iPhone app tap the QR icon and scan the code. Face ID unlocks the phone's key.
 3. More folders: add them on the Mac and scan their codes. A paired iPhone only adds the session.
 
+## Cost and traffic alerts
+
+The pairing URL and the authorizer can be called by anyone, so a flood of requests costs you money. Set an email address
+and deploy again to get a monthly budget (USD 10, alert at 80 percent of actual spend) and an alarm on the invocations of
+each function:
+
+```sh
+REMOTE_ALERT_EMAIL=you@example.com bun run setup
+```
+
+Confirm the subscription email from AWS. Without `REMOTE_ALERT_EMAIL` the stack creates no budget and no alarms. Setup
+asks before it applies a deploy that widens IAM permissions, so keep the terminal open while it runs.
+
+`bun run setup --new-token` also revokes the earlier agent tokens of that device.
+
 ## Removing it
 
 ```sh
